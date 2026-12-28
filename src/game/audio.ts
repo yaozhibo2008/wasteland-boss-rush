@@ -40,6 +40,12 @@ export class GameAudio {
     this.noiseSweep(90, 0.09, 0.18, 600)
   }
 
+  coreHit(): void {
+    this.tone(880, 0.12, 'triangle', 0.12, 1320)
+    this.tone(220, 0.16, 'sine', 0.1, 90)
+    this.noiseSweep(1400, 0.1, 0.12, 420)
+  }
+
   shoot(): void {
     this.tone(640, 0.08, 'sawtooth', 0.08, 220)
     this.noiseSweep(300, 0.07, 0.08, 1400)

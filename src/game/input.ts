@@ -5,11 +5,17 @@ export class Input {
   mouseDY = 0
   dragging = false
   pointerLocked = false
+  wheelDelta = 0
+  touchAxisX = 0
+  touchAxisZ = 0
 
   private dragMoved = 0
   private leftClick = false
   private rightClick = false
   private canvas: HTMLCanvasElement
+  private orbitArmed = false
+  private activePointer: number | null = null
+  private readonly dragThreshold = 8
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -19,8 +25,9 @@ export class Input {
     canvas.addEventListener('pointerdown', this.onPointerDown)
     window.addEventListener('pointermove', this.onPointerMove)
     window.addEventListener('pointerup', this.onPointerUp)
+    window.addEventListener('pointercancel', this.onPointerUp)
     canvas.addEventListener('contextmenu', this.onContext)
-    canvas.addEventListener('wheel', this.onWheel, { passive: true })
+    canvas.addEventListener('wheel', this.onWheel, { passive: false })
   }
 
   beginFrame(): void {
@@ -32,6 +39,7 @@ export class Input {
     this.pressed.clear()
     this.leftClick = false
     this.rightClick = false
+    this.wheelDelta = 0
   }
 
   down(code: string): boolean {
@@ -40,6 +48,27 @@ export class Input {
 
   just(code: string): boolean {
     return this.pressed.has(code)
+  }
+
+  press(code: string): void {
+    if (this.keys.has(code)) return
+    this.keys.add(code)
+    this.pressed.add(code)
+  }
+
+  release(code: string): void {
+    this.keys.delete(code)
+  }
+
+  tap(code: string): void {
+    this.pressed.add(code)
+    this.keys.add(code)
+    window.setTimeout(() => this.keys.delete(code), 40)
+  }
+
+  setTouchAxis(x: number, z: number): void {
+    this.touchAxisX = x
+    this.touchAxisZ = z
   }
 
   consumeLeft(): boolean {
@@ -54,9 +83,15 @@ export class Input {
     return v
   }
 
+  consumeWheel(): number {
+    const v = this.wheelDelta
+    this.wheelDelta = 0
+    return v
+  }
+
   axis(): { x: number; z: number } {
-    let x = 0
-    let z = 0
+    let x = this.touchAxisX
+    let z = this.touchAxisZ
     if (this.down('KeyA') || this.down('ArrowLeft')) x -= 1
     if (this.down('KeyD') || this.down('ArrowRight')) x += 1
     if (this.down('KeyW') || this.down('ArrowUp')) z += 1
@@ -69,6 +104,14 @@ export class Input {
     return { x, z }
   }
 
+  clearHeld(): void {
+    this.keys.clear()
+    this.touchAxisX = 0
+    this.touchAxisZ = 0
+    this.dragging = false
+    this.orbitArmed = false
+  }
+
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
@@ -76,6 +119,7 @@ export class Input {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
     window.removeEventListener('pointermove', this.onPointerMove)
     window.removeEventListener('pointerup', this.onPointerUp)
+    window.removeEventListener('pointercancel', this.onPointerUp)
     this.canvas.removeEventListener('contextmenu', this.onContext)
     this.canvas.removeEventListener('wheel', this.onWheel)
   }
@@ -94,33 +138,45 @@ export class Input {
   }
 
   private onBlur = (): void => {
-    this.keys.clear()
+    this.clearHeld()
   }
 
   private onPointerDown = (e: PointerEvent): void => {
     this.canvas.setPointerCapture(e.pointerId)
-    this.dragging = true
+    this.activePointer = e.pointerId
+    this.orbitArmed = true
+    this.dragging = false
     this.dragMoved = 0
+    if (e.pointerType === 'mouse' && e.button === 0) this.leftClick = true
     if (e.button === 2) this.rightClick = true
   }
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.dragging) return
-    this.mouseDX += e.movementX
-    this.mouseDY += e.movementY
-    this.dragMoved += Math.hypot(e.movementX, e.movementY)
+    if (!this.orbitArmed) return
+    if (this.activePointer != null && e.pointerId !== this.activePointer) return
+    const dx = e.movementX
+    const dy = e.movementY
+    this.dragMoved += Math.hypot(dx, dy)
+    if (this.dragMoved >= this.dragThreshold) {
+      this.dragging = true
+      this.mouseDX += dx
+      this.mouseDY += dy
+    }
   }
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (e.button === 0 && this.dragMoved < 7) this.leftClick = true
+    if (this.activePointer != null && e.pointerId !== this.activePointer) return
     this.dragging = false
+    this.orbitArmed = false
+    this.activePointer = null
   }
 
   private onContext = (e: Event): void => {
     e.preventDefault()
   }
 
-  private onWheel = (): void => {
-    /* reserved for future zoom */
+  private onWheel = (e: WheelEvent): void => {
+    e.preventDefault()
+    this.wheelDelta += e.deltaY
   }
 }

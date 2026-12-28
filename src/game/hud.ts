@@ -81,7 +81,11 @@ export class Hud {
     this.muteBtn.textContent = muted ? '音效关' : '音效开'
   }
 
-  spawnDamage(text: string, world: THREE.Vector3, camera: THREE.Camera, kind: 'normal' | 'crit' | 'hurt' | 'heal' = 'normal'): void {
+  setLowHp(on: boolean): void {
+    this.vignette.classList.toggle('lowhp', on)
+  }
+
+  spawnDamage(text: string, world: THREE.Vector3, camera: THREE.Camera, kind: 'normal' | 'crit' | 'hurt' | 'heal' | 'core' = 'normal'): void {
     const v = world.clone().project(camera)
     if (v.z > 1) return
     const el = document.createElement('div')

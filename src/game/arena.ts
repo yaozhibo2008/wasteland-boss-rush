@@ -268,7 +268,7 @@ function makeParticles(count: number, color: number, size: number, yMin: number,
   return new THREE.Points(geo, mat)
 }
 
-export function buildArena(scene: THREE.Scene, assets: LoadedAssets): ArenaWorld {
+export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize = 1024): ArenaWorld {
   const group = new THREE.Group()
   scene.add(group)
 
@@ -282,7 +282,7 @@ export function buildArena(scene: THREE.Scene, assets: LoadedAssets): ArenaWorld
   const sun = new THREE.DirectionalLight(0xffc090, 2.7)
   sun.position.set(-28, 26, -34)
   sun.castShadow = true
-  sun.shadow.mapSize.set(1024, 1024)
+  sun.shadow.mapSize.set(shadowSize, shadowSize)
   sun.shadow.camera.near = 2
   sun.shadow.camera.far = 120
   sun.shadow.camera.left = -50

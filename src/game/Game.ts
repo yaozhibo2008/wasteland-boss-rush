@@ -6,8 +6,10 @@ import { Boss, type BossId } from './boss'
 import { ArenaCamera } from './camera'
 import { Hud, rankFor } from './hud'
 import { Input } from './input'
-import { dist2, separateCircles } from './math'
+import { isMobilePerfTarget, isTouchDevice, pixelRatioCap, shadowMapSize, wantsDebugApi } from './device'
+import { dist2, formatTime, separateCircles } from './math'
 import { Player } from './player'
+import { formatRecordsLine, loadRecords, saveFightRecords } from './records'
 import { VfxWorld } from './vfx'
 
 type Mode = 'loading' | 'title' | 'playing' | 'paused' | 'victory' | 'defeat'
@@ -64,20 +66,30 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25))
+    const mobilePerf = isMobilePerfTarget()
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !mobilePerf,
+      powerPreference: 'high-performance',
+    })
+    this.renderer.setPixelRatio(pixelRatioCap())
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.08
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.shadowMap.type = mobilePerf ? THREE.BasicShadowMap : THREE.PCFShadowMap
 
     this.cam = new ArenaCamera(window.innerWidth / window.innerHeight)
     this.vfx = new VfxWorld(this.scene)
     this.input = new Input(canvas)
     this.bindUi()
     window.addEventListener('resize', this.onResize)
+    document.addEventListener('visibilitychange', this.onVisibility)
+    window.addEventListener('blur', this.onWindowBlur)
+    window.addEventListener('focus', this.onWindowFocus)
+    this.setupTouchUi()
+    this.refreshRecords()
     this.exposeDebug()
   }
 
@@ -90,7 +102,7 @@ export class Game {
         if (text) text.textContent = `${label} ${Math.round(ratio * 100)}%`
       })
       this.modelsLoaded = true
-      this.arena = buildArena(this.scene, this.assets)
+      this.arena = buildArena(this.scene, this.assets, shadowMapSize())
       this.player = new Player(this.assets.player, {
         onSlash: (combo, origin, yaw) => this.onSlash(combo, origin, yaw),
         onShoot: (origin, dir) => this.onShoot(origin, dir),
@@ -129,10 +141,11 @@ export class Game {
   }
 
   private frame(forcedDt?: number, draw = true): void {
-    const raw = forcedDt ?? Math.min(0.05, this.clock.getDelta())
+    const raw = forcedDt ?? Math.min(0.05, Math.max(0, this.clock.getDelta()))
     this.frames += 1
     this.time += raw
     this.input.beginFrame()
+    this.cam.addWheelZoom(this.input.consumeWheel())
 
     if (this.input.just('Escape') && this.mode === 'playing') this.pause()
     else if (this.input.just('Escape') && this.mode === 'paused') this.resume()
@@ -195,6 +208,7 @@ export class Game {
     this.hud.setPlayer(player.hp, player.maxHp, player.stamina, player.energy)
     this.hud.setCombo(this.combo)
     this.hud.setHurt(player.invuln > 0.45 && player.alive)
+    this.hud.setLowHp(player.alive && player.hp / player.maxHp <= 0.32)
 
     if (!player.alive) this.finish(false)
     else if (!boss.alive && boss.root.visible === false) this.finish(true)
@@ -244,14 +258,7 @@ export class Game {
     const dist = Math.hypot(dx, dz)
     const facing = Math.sin(player.yaw) * dx + Math.cos(player.yaw) * dz
     if (dist < hit.range + boss.radius && facing > -0.2) {
-      boss.takeDamage(hit.damage)
-      player.addEnergy(hit.combo === 3 ? 10 : 6)
-      this.registerCombo()
-      this.audio.hit(true)
-      this.vfx.sparks(boss.position.clone().setY(3.2), 0xffd0a0, 12)
-      this.hud.spawnDamage(String(hit.damage), boss.position.clone().setY(5.2), this.cam.camera, hit.combo === 3 ? 'crit' : 'normal')
-      this.cam.addShake(hit.combo === 3 ? 0.45 : 0.22)
-      this.hitstop = hit.combo === 3 ? 0.07 : 0.04
+      this.applyBossDamage(boss, player, hit.damage, player.position.x, player.position.z, hit.combo === 3, hit.combo === 3 ? 10 : 6)
     }
     this.hitPropsNear(player.position.x, player.position.z, hit.range, hit.damage, player)
   }
@@ -261,12 +268,7 @@ export class Game {
       const p = this.vfx.projectiles[i]
       if (p.fromPlayer && boss.alive) {
         if (dist2(p.mesh.position.x, p.mesh.position.z, boss.position.x, boss.position.z) < (boss.radius + p.radius) ** 2 && p.mesh.position.y < 7) {
-          boss.takeDamage(p.damage)
-          player.addEnergy(4)
-          this.registerCombo()
-          this.audio.hit(false)
-          this.vfx.sparks(p.mesh.position.clone(), 0x9af0ff, 8)
-          this.hud.spawnDamage(String(p.damage), p.mesh.position.clone(), this.cam.camera)
+          this.applyBossDamage(boss, player, p.damage, player.position.x, player.position.z, false, 4, p.mesh.position)
           this.vfx.removeProjectile(i)
           continue
         }
@@ -309,11 +311,9 @@ export class Game {
     this.ultimateTick = 0.12
     this.ultimateHits -= 1
     const dmg = 16
-    boss.takeDamage(dmg)
-    this.registerCombo()
+    this.applyBossDamage(boss, player, dmg, player.position.x, player.position.z, true, 0)
     this.vfx.slashArc(player.position, player.yaw + this.ultimateHits * 0.4, 4.2, 0xffe08a)
     this.vfx.sparks(boss.position.clone().setY(3.4), 0xffe08a, 8)
-    this.hud.spawnDamage(String(dmg), boss.position.clone().setY(5.4 + Math.random()), this.cam.camera, 'crit')
     this.audio.slash(true)
     this.cam.addShake(0.28)
     this.hitPropsNear(boss.position.x, boss.position.z, 6, 20, player)
@@ -372,8 +372,8 @@ export class Game {
       this.vfx.explosion(new THREE.Vector3(prop.x, 0.3, prop.z), 4.2)
       this.cam.addShake(0.55)
       if (this.boss?.alive && dist2(prop.x, prop.z, this.boss.position.x, this.boss.position.z) < 6.5 ** 2) {
-        this.boss.takeDamage(42)
-        this.hud.spawnDamage('42', this.boss.position.clone().setY(5), this.cam.camera, 'crit')
+        const dealt = this.boss.takeDamage(42, false)
+        this.hud.spawnDamage(String(dealt), this.boss.position.clone().setY(5), this.cam.camera, 'crit')
         player?.addEnergy(8)
       }
       if (this.player && dist2(prop.x, prop.z, this.player.position.x, this.player.position.z) < 4.2 ** 2) {
@@ -402,9 +402,12 @@ export class Game {
     this.mode = victory ? 'victory' : 'defeat'
     this.audio.chargeStop()
     const next = victory && this.startMode === 'rush' && this.currentBoss === 'crusher'
+    const rank = rankFor(this.fightTime, this.perfectDodges, this.damageTaken, victory)
+    saveFightRecords({ rank, time: this.fightTime, combo: this.maxCombo, victory })
+    this.refreshRecords()
     this.hud.showResult({
       victory,
-      rank: rankFor(this.fightTime, this.perfectDodges, this.damageTaken, victory),
+      rank,
       time: this.fightTime,
       dodges: this.perfectDodges,
       combo: this.maxCombo,
@@ -413,6 +416,8 @@ export class Game {
     })
     this.show('result-screen')
     this.hide('hud')
+    this.setTouchVisible(false)
+    this.hud.setLowHp(false)
   }
 
   private beginFight(bossId: BossId, healPlayer: boolean): void {
@@ -439,6 +444,8 @@ export class Game {
     this.hide('pause-screen')
     this.hide('result-screen')
     this.show('hud')
+    this.setTouchVisible(true)
+    this.clock.getDelta()
     if (this.player && this.boss) this.cam.snap(this.player.position, this.boss.position)
     this.audio.bossRoar()
     this.hud.showCallout(bossId === 'crusher' ? '铁锈重锤手 来袭' : '辐射收割者 来袭', 1.4)
@@ -454,12 +461,15 @@ export class Game {
   private pause(): void {
     if (this.mode !== 'playing') return
     this.mode = 'paused'
+    this.input.clearHeld()
+    this.audio.chargeStop()
     this.show('pause-screen')
   }
 
   private resume(): void {
     if (this.mode !== 'paused') return
     this.mode = 'playing'
+    this.clock.getDelta()
     this.hide('pause-screen')
   }
 
@@ -496,6 +506,9 @@ export class Game {
     this.hide('result-screen')
     this.hide('hud')
     this.show('title-screen')
+    this.setTouchVisible(false)
+    this.hud.setLowHp(false)
+    this.refreshRecords()
     this.player?.reset(true)
     if (this.boss) {
       this.boss.dispose()
@@ -516,11 +529,148 @@ export class Game {
   }
 
   private onResize = (): void => {
+    this.renderer.setPixelRatio(pixelRatioCap())
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.cam.resize(window.innerWidth / window.innerHeight)
+    this.updateOrientationPrompt()
+  }
+
+  private onVisibility = (): void => {
+    if (document.hidden) this.pause()
+    else this.clock.getDelta()
+  }
+
+  private onWindowBlur = (): void => {
+    this.pause()
+  }
+
+  private onWindowFocus = (): void => {
+    this.clock.getDelta()
+  }
+
+  private applyBossDamage(
+    boss: Boss,
+    player: Player,
+    amount: number,
+    fromX: number,
+    fromZ: number,
+    heavy: boolean,
+    energy: number,
+    point?: THREE.Vector3,
+  ): void {
+    const core = boss.isCoreHit(fromX, fromZ, point)
+    const dealt = boss.takeDamage(amount, core)
+    if (energy) player.addEnergy(core ? energy + 4 : energy)
+    this.registerCombo()
+    if (core) {
+      this.audio.coreHit()
+      this.vfx.sparks(boss.coreWorldPosition().clone(), 0xfff1a0, 16)
+      this.hud.spawnDamage(`弱点 ${dealt}`, boss.coreWorldPosition().clone().setY(boss.coreWorldPosition().y + 0.6), this.cam.camera, 'core')
+      this.hud.showCallout('核心命中', 0.55)
+      this.cam.addShake(heavy ? 0.55 : 0.34)
+      this.hitstop = heavy ? 0.09 : 0.06
+    } else {
+      this.audio.hit(!point)
+      this.vfx.sparks((point ?? boss.position.clone().setY(3.2)).clone(), point ? 0x9af0ff : 0xffd0a0, point ? 8 : 12)
+      this.hud.spawnDamage(String(dealt), (point ?? boss.position.clone().setY(5.2)).clone(), this.cam.camera, heavy ? 'crit' : 'normal')
+      this.cam.addShake(heavy ? 0.45 : 0.22)
+      this.hitstop = heavy ? 0.07 : 0.04
+    }
+  }
+
+  private refreshRecords(): void {
+    const el = document.getElementById('title-records')
+    if (el) el.textContent = formatRecordsLine(loadRecords(), formatTime)
+  }
+
+  private setTouchVisible(on: boolean): void {
+    const root = document.getElementById('touch-controls')
+    if (!root) return
+    root.classList.toggle('hidden', !(on && isTouchDevice()))
+    document.body.classList.toggle('touch-play', on && isTouchDevice())
+  }
+
+  private updateOrientationPrompt(): void {
+    const prompt = document.getElementById('orient-prompt')
+    if (!prompt) return
+    const portrait = window.innerHeight > window.innerWidth
+    const show = isTouchDevice() && portrait
+    prompt.classList.toggle('hidden', !show)
+  }
+
+  private setupTouchUi(): void {
+    document.body.classList.toggle('touch-device', isTouchDevice())
+    this.updateOrientationPrompt()
+    window.addEventListener('orientationchange', this.updateOrientationPrompt)
+    if (!isTouchDevice()) return
+
+    const stick = document.getElementById('joystick')
+    const knob = document.getElementById('joystick-knob')
+    if (stick && knob) {
+      let active: number | null = null
+      const setFromEvent = (e: PointerEvent) => {
+        const rect = stick.getBoundingClientRect()
+        const cx = rect.left + rect.width / 2
+        const cy = rect.top + rect.height / 2
+        let dx = e.clientX - cx
+        let dy = e.clientY - cy
+        const max = rect.width * 0.38
+        const len = Math.hypot(dx, dy)
+        if (len > max) {
+          dx = (dx / len) * max
+          dy = (dy / len) * max
+        }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`
+        this.input.setTouchAxis(dx / max, -dy / max)
+      }
+      const clear = () => {
+        active = null
+        knob.style.transform = 'translate(0px, 0px)'
+        this.input.setTouchAxis(0, 0)
+      }
+      stick.addEventListener('pointerdown', (e) => {
+        e.preventDefault()
+        active = e.pointerId
+        stick.setPointerCapture(e.pointerId)
+        setFromEvent(e)
+      })
+      stick.addEventListener('pointermove', (e) => {
+        if (active !== e.pointerId) return
+        setFromEvent(e)
+      })
+      stick.addEventListener('pointerup', clear)
+      stick.addEventListener('pointercancel', clear)
+    }
+
+    const hold = (id: string, code: string) => {
+      const btn = document.getElementById(id)
+      if (!btn) return
+      const down = (e: Event) => {
+        e.preventDefault()
+        this.input.press(code)
+        btn.classList.add('held')
+      }
+      const up = (e: Event) => {
+        e.preventDefault()
+        this.input.release(code)
+        btn.classList.remove('held')
+      }
+      btn.addEventListener('pointerdown', down)
+      btn.addEventListener('pointerup', up)
+      btn.addEventListener('pointercancel', up)
+    }
+    hold('btn-touch-attack', 'KeyJ')
+    hold('btn-touch-dodge', 'ShiftLeft')
+    hold('btn-touch-jump', 'Space')
+    hold('btn-touch-bolt', 'KeyK')
+    hold('btn-touch-ult', 'KeyE')
   }
 
   private exposeDebug(): void {
+    if (!wantsDebugApi()) {
+      delete window.__WASTELAND__
+      return
+    }
     window.__WASTELAND__ = {
       ready: this.mode !== 'loading',
       modelsLoaded: this.modelsLoaded,

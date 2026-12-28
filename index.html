@@ -2,11 +2,11 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="description" content="废土终局：铁锈巨像 — 单人 3D 废土首领连战" />
     <title>废土终局：铁锈巨像</title>
     <meta property="og:title" content="废土终局：铁锈巨像">
-    <meta property="og:image" content="/og.jpg">
+    <meta property="og:image" content="./og.jpg">
     <meta property="og:image:type" content="image/jpeg">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -46,6 +46,8 @@
 
           <button id="btn-start" class="primary-btn" type="button">开始挑战</button>
 
+          <p id="title-records" class="records-line">最佳评级 —  ·  最快通关 —  ·  最高连击 —</p>
+
           <div class="controls-grid">
             <div><kbd>WASD</kbd><span>移动</span></div>
             <div><kbd>空格</kbd><span>跳跃 / 二段跳</span></div>
@@ -55,6 +57,7 @@
             <div><kbd>Q / C</kbd><span>蓄力聚气</span></div>
             <div><kbd>E / R</kbd><span>奥义裂空斩</span></div>
             <div><kbd>拖动</kbd><span>环绕视角</span></div>
+            <div><kbd>滚轮</kbd><span>缩放镜头</span></div>
           </div>
 
           <p class="credit-line">
@@ -113,6 +116,27 @@
         </div>
 
         <div id="damage-layer" class="damage-layer"></div>
+
+        <div id="touch-controls" class="touch-controls hidden">
+          <div id="joystick" class="joystick" aria-label="移动摇杆">
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+          <div class="touch-buttons">
+            <button id="btn-touch-ult" class="touch-btn ult" type="button">奥义</button>
+            <button id="btn-touch-bolt" class="touch-btn" type="button">能量弹</button>
+            <button id="btn-touch-jump" class="touch-btn" type="button">跳跃</button>
+            <button id="btn-touch-dodge" class="touch-btn" type="button">闪避</button>
+            <button id="btn-touch-attack" class="touch-btn attack" type="button">攻击</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="orient-prompt" class="orient-prompt hidden">
+        <div class="orient-card">
+          <p class="eyebrow">横屏作战</p>
+          <h2>请旋转至横屏</h2>
+          <p>手机竖屏时视野不足。旋转设备后即可使用左摇杆与右侧技能键。</p>
+        </div>
       </div>
 
       <div id="pause-screen" class="overlay hidden">
