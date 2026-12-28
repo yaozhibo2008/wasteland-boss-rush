@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="废土终局：铁锈巨像 — 单人 3D 废土首领连战" />
+    <title>废土终局：铁锈巨像</title>
+    <meta property="og:title" content="废土终局：铁锈巨像">
+    <meta property="og:image" content="/og.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <div id="flash" class="flash" aria-hidden="true"></div>
+      <div id="vignette" class="vignette" aria-hidden="true"></div>
+      <div id="bullet-veil" class="bullet-veil" aria-hidden="true"></div>
+
+      <div id="loading" class="overlay loading-screen">
+        <div class="loading-card">
+          <p class="eyebrow">废土信号接入中</p>
+          <h1>废土终局</h1>
+          <p class="loading-sub">正在装载幸存者与废料场…</p>
+          <div class="load-bar"><span id="load-fill"></span></div>
+          <p id="load-text" class="load-text">0%</p>
+        </div>
+      </div>
+
+      <div id="title-screen" class="overlay title-screen hidden">
+        <div class="title-panel">
+          <p class="eyebrow">单人首领连战 · 日落废料场</p>
+          <h1>废土终局</h1>
+          <h2>铁锈巨像</h2>
+          <p class="title-lead">张延盛踏入铁锈竞技场。读懂红色危险区，用残影闪避撕开巨像的破绽。</p>
+
+          <div class="mode-row" role="group" aria-label="挑战模式">
+            <button class="mode-btn active" data-mode="rush" type="button">连战模式</button>
+            <button class="mode-btn" data-mode="crusher" type="button">铁锈重锤手</button>
+            <button class="mode-btn" data-mode="reaper" type="button">辐射收割者</button>
+          </div>
+
+          <button id="btn-start" class="primary-btn" type="button">开始挑战</button>
+
+          <div class="controls-grid">
+            <div><kbd>WASD</kbd><span>移动</span></div>
+            <div><kbd>空格</kbd><span>跳跃 / 二段跳</span></div>
+            <div><kbd>左键 / J</kbd><span>三段连斩</span></div>
+            <div><kbd>右键 / K</kbd><span>废料能量弹</span></div>
+            <div><kbd>Shift / L</kbd><span>残影闪避</span></div>
+            <div><kbd>Q / C</kbd><span>蓄力聚气</span></div>
+            <div><kbd>E / R</kbd><span>奥义裂空斩</span></div>
+            <div><kbd>拖动</kbd><span>环绕视角</span></div>
+          </div>
+
+          <p class="credit-line">
+            场景道具 drum_steel_a01、crate_green_a01、tools_jerryCan_c01 来自
+            <a href="https://huggingface.co/datasets/nvidia/simready-assets" target="_blank" rel="noreferrer">NVIDIA SimReady Assets</a>
+            ，许可
+            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+            。已转换为 GLB 并规范尺寸。
+          </p>
+        </div>
+      </div>
+
+      <div id="hud" class="hud hidden">
+        <div class="boss-hud">
+          <div class="boss-meta">
+            <span id="boss-name">铁锈重锤手</span>
+            <span id="boss-phase" class="phase-tag">第一阶段</span>
+          </div>
+          <div class="boss-bar"><span id="boss-hp-fill"></span></div>
+          <div class="boss-hp-text"><span id="boss-hp-text">100%</span><span id="stage-label">第一战</span></div>
+        </div>
+
+        <div class="top-right">
+          <button id="btn-mute" class="icon-btn" type="button" aria-label="静音">音效开</button>
+          <button id="btn-pause" class="icon-btn" type="button">暂停</button>
+        </div>
+
+        <div id="combo" class="combo hidden">
+          <strong id="combo-count">0</strong>
+          <span>连击</span>
+        </div>
+
+        <div id="callout" class="callout hidden"></div>
+
+        <div class="player-hud">
+          <div class="portrait">
+            <span>张延盛</span>
+            <small>废土幸存者</small>
+          </div>
+          <div class="bars">
+            <label>生命 <b id="hp-text">120</b></label>
+            <div class="bar hp"><span id="hp-fill"></span></div>
+            <label>闪避体力 <b id="stamina-text">100</b></label>
+            <div class="bar stamina"><span id="stamina-fill"></span></div>
+            <label>奥义能量 <b id="energy-text">0%</b></label>
+            <div class="bar energy"><span id="energy-fill"></span></div>
+          </div>
+        </div>
+
+        <div class="hint-panel">
+          <div>左键 连斩</div>
+          <div>右键 能量弹</div>
+          <div>Shift 闪避</div>
+          <div>Q 聚气</div>
+          <div>E 奥义</div>
+        </div>
+
+        <div id="damage-layer" class="damage-layer"></div>
+      </div>
+
+      <div id="pause-screen" class="overlay hidden">
+        <div class="modal">
+          <p class="eyebrow">战斗暂停</p>
+          <h2>废料场静默</h2>
+          <button id="btn-resume" class="primary-btn" type="button">继续战斗</button>
+          <button id="btn-restart" class="ghost-btn" type="button">重新挑战</button>
+          <button id="btn-title" class="ghost-btn" type="button">返回标题</button>
+          <div class="credits">
+            <h3>制作与素材致谢</h3>
+            <p>幸存者「张延盛」为玩家角色模型。战斗动作、巨像与废料场由本作为程序生成。</p>
+            <p>
+              钢桶 drum_steel_a01、绿色周转箱 crate_green_a01、橙色燃料罐 tools_jerryCan_c01
+              来自 NVIDIA SimReady Assets（NVIDIA）：
+              <a href="https://huggingface.co/datasets/nvidia/simready-assets" target="_blank" rel="noreferrer">huggingface.co/datasets/nvidia/simready-assets</a>
+            </p>
+            <p>
+              许可：Creative Commons Attribution 4.0 International（CC BY 4.0）
+              <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">creativecommons.org/licenses/by/4.0</a>
+            </p>
+            <p>修改说明：由 USD 转为 GLB，简化几何、压缩贴图，并规范为米制、底部贴地。</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="result-screen" class="overlay hidden">
+        <div class="modal result-modal">
+          <p id="result-eyebrow" class="eyebrow">战斗结束</p>
+          <h2 id="result-title">胜利</h2>
+          <div class="rank-badge" id="result-rank">S</div>
+          <ul class="result-stats">
+            <li><span>用时</span><b id="stat-time">0:00</b></li>
+            <li><span>极限闪避</span><b id="stat-dodge">0</b></li>
+            <li><span>最高连击</span><b id="stat-combo">0</b></li>
+            <li><span>承受伤害</span><b id="stat-damage">0</b></li>
+          </ul>
+          <button id="btn-next" class="primary-btn hidden" type="button">下一首领</button>
+          <button id="btn-retry" class="primary-btn" type="button">再来一局</button>
+          <button id="btn-result-title" class="ghost-btn" type="button">返回标题</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
