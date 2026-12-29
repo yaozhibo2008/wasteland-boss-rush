@@ -272,34 +272,44 @@ export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize 
   const group = new THREE.Group()
   scene.add(group)
 
-  scene.fog = new THREE.FogExp2(0xc48458, 0.008)
-  scene.background = new THREE.Color('#c46a3a')
+  scene.fog = new THREE.FogExp2(0xdcae88, 0.0072)
+  scene.background = new THREE.Color('#d08a58')
   group.add(makeSky())
 
-  const hemi = new THREE.HemisphereLight(0x8aa4c0, 0x3a2818, 0.72)
+  const hemi = new THREE.HemisphereLight(0xf2c9a3, 0x4a3c2e, 0.58)
   scene.add(hemi)
 
-  const sun = new THREE.DirectionalLight(0xffc090, 2.7)
-  sun.position.set(-28, 26, -34)
+  const sun = new THREE.DirectionalLight(0xffb066, 3.15)
+  sun.position.set(-34, 11, -26)
   sun.castShadow = true
   sun.shadow.mapSize.set(shadowSize, shadowSize)
   sun.shadow.camera.near = 2
-  sun.shadow.camera.far = 120
+  sun.shadow.camera.far = 140
   sun.shadow.camera.left = -50
   sun.shadow.camera.right = 50
   sun.shadow.camera.top = 50
   sun.shadow.camera.bottom = -50
-  sun.shadow.bias = -0.0008
+  sun.shadow.bias = -0.00025
+  sun.shadow.normalBias = 0.035
   scene.add(sun)
 
-  const fill = new THREE.DirectionalLight(0x7f93b0, 0.35)
+  const fill = new THREE.DirectionalLight(0x8aa0c4, 0.28)
   fill.position.set(18, 10, 22)
   scene.add(fill)
 
-  const groundTex = makeGroundTexture()
+  const bounce = new THREE.HemisphereLight(0xffc090, 0x2a1c14, 0.18)
+  scene.add(bounce)
+
   const ground = new THREE.Mesh(
     new THREE.CircleGeometry(ARENA_RADIUS + 0.4, 80),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, metalness: 0.08, color: 0xffffff }),
+    new THREE.MeshStandardMaterial({
+      map: assets.ground.map,
+      normalMap: assets.ground.normalMap,
+      roughnessMap: assets.ground.roughnessMap,
+      roughness: 1,
+      metalness: 0.04,
+      color: 0xc4a07a,
+    }),
   )
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
@@ -307,7 +317,14 @@ export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize 
 
   const desert = new THREE.Mesh(
     new THREE.RingGeometry(ARENA_RADIUS + 0.2, 120, 64),
-    new THREE.MeshStandardMaterial({ color: 0x8a6240, roughness: 1, metalness: 0 }),
+    new THREE.MeshStandardMaterial({
+      map: assets.ground.map,
+      normalMap: assets.ground.normalMap,
+      roughnessMap: assets.ground.roughnessMap,
+      color: 0x8a6240,
+      roughness: 1,
+      metalness: 0.02,
+    }),
   )
   desert.rotation.x = -Math.PI / 2
   desert.position.y = -0.04

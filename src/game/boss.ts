@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { makeArmorTexture, makeCrackTexture, makeHazardTexture, makeRustTexture } from './bossTextures'
 import { ARENA_RADIUS, approachAngle, clamp, rand, yawFromDir } from './math'
+import type { SurfaceMaps } from './assets'
 import type { VfxWorld } from './vfx'
 
 export type BossId = 'crusher' | 'reaper'
@@ -61,10 +62,12 @@ export class Boss {
   private leapFrom = new THREE.Vector3()
   private leapTo = new THREE.Vector3()
   private introDone = false
+  private metalMaps: SurfaceMaps | null
 
-  constructor(id: BossId, vfx: VfxWorld) {
+  constructor(id: BossId, vfx: VfxWorld, metalMaps: SurfaceMaps | null = null) {
     this.id = id
     this.vfx = vfx
+    this.metalMaps = metalMaps
     this.displayName = id === 'crusher' ? '铁锈重锤手' : '辐射收割者'
     this.stageLabel = id === 'crusher' ? '第一战' : '第二战'
     this.maxHp = id === 'crusher' ? 640 : 860
@@ -532,16 +535,20 @@ export class Boss {
     const crackMap = makeCrackTexture(kind)
     const hazardMap = makeHazardTexture()
     const rust = new THREE.MeshStandardMaterial({
-      map: rustMap,
+      map: this.metalMaps?.map ?? rustMap,
+      normalMap: this.metalMaps?.normalMap,
+      roughnessMap: this.metalMaps?.roughnessMap,
       color: kind === 'crusher' ? 0xffd2a8 : 0xd4f0c8,
-      metalness: 0.38,
-      roughness: 0.58,
+      metalness: 0.62,
+      roughness: 0.52,
     })
     const armor = new THREE.MeshStandardMaterial({
-      map: armorMap,
+      map: this.metalMaps?.map ?? armorMap,
+      normalMap: this.metalMaps?.normalMap,
+      roughnessMap: this.metalMaps?.roughnessMap,
       color: kind === 'crusher' ? 0xffc49a : 0xc8e0c0,
-      metalness: 0.48,
-      roughness: 0.46,
+      metalness: 0.7,
+      roughness: 0.4,
     })
     const dark = new THREE.MeshStandardMaterial({ color: kind === 'crusher' ? 0x5a534c : 0x3a443c, metalness: 0.62, roughness: 0.42 })
     const hazard = new THREE.MeshStandardMaterial({
@@ -602,8 +609,9 @@ export class Boss {
       this.addPlate(this.torso, armor, 1.35, 1.7, 0.28, 1.15, 0.05, 1.05, 0.08, -0.18, 0)
       this.addPlate(this.torso, armor, 3.1, 0.42, 0.32, 0, -0.85, 1.08)
       this.addPlate(this.torso, dark, 3.6, 0.7, 0.55, 0, 0.15, -1.15)
-      this.addPlate(this.torso, armor, 1.1, 1.1, 0.7, -1.85, 0.85, 0, 0, 0, 0.2)
-      this.addPlate(this.torso, armor, 1.1, 1.1, 0.7, 1.85, 0.85, 0, 0, 0, -0.2)
+      this.addPlate(this.torso, armor, 1.45, 1.35, 0.95, -2.05, 0.95, 0, 0, 0, 0.28)
+      this.addPlate(this.torso, armor, 1.45, 1.35, 0.95, 2.05, 0.95, 0, 0, 0, -0.28)
+      this.addPlate(this.torso, armor, 3.8, 0.7, 2.35, 0, 0.35, 0.12)
     } else {
       this.addPlate(this.torso, armor, 2.15, 0.38, 1.45, 0, 1.05, 0.04)
       this.addPlate(this.torso, hazard, 0.28, 2.1, 1.4, -1.15, 0, 0.02)
@@ -677,10 +685,10 @@ export class Boss {
       const packBody = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.5, 0.7), armor)
       pack.add(packBody)
       for (const side of [-1, 1]) {
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 1.35, 10), dark)
-        tank.position.set(side * 0.55, 0.1, -0.15)
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 1.7, 10), dark)
+        tank.position.set(side * 0.62, 0.15, -0.22)
         const nozzle = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.16, 0.3, 0.55, 10),
+          new THREE.CylinderGeometry(0.22, 0.4, 0.78, 10),
           new THREE.MeshStandardMaterial({
             color: 0x223322,
             emissive: 0x44ff77,
@@ -693,7 +701,7 @@ export class Boss {
         pack.add(tank, nozzle)
         this.thrusters.push(nozzle)
       }
-      const rad = new THREE.PointLight(0x66ff88, 2.4, 10)
+      const rad = new THREE.PointLight(0x66ff88, 4.2, 14)
       rad.position.set(0, 0, -0.6)
       pack.add(rad)
       this.torso.add(pack)
@@ -755,11 +763,11 @@ export class Boss {
     if (weaponArm && kind === 'crusher') {
       this.hammer.position.set(0, -2.55, 0.2)
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.9, 8), dark)
-      const head = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.95, 1.05), rust)
-      head.position.y = -0.95
+      const head = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.2, 1.28), rust)
+      head.position.y = -1.05
       head.castShadow = true
-      const band = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.18, 1.15), armor)
-      band.position.y = -0.95
+      const band = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.22, 1.38), armor)
+      band.position.y = -1.05
       const spike = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.45, 6), dark)
       spike.position.set(0, -0.95, 0.7)
       spike.rotation.x = Math.PI / 2
@@ -770,7 +778,7 @@ export class Boss {
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.6, 8), dark)
       shaft.position.y = 0.2
       const blade = new THREE.Mesh(
-        new THREE.TorusGeometry(1.15, 0.09, 8, 18, Math.PI * 1.15),
+        new THREE.TorusGeometry(1.55, 0.12, 8, 22, Math.PI * 1.25),
         new THREE.MeshStandardMaterial({
           color: 0x9dffb0,
           emissive: 0x44ff77,
@@ -781,7 +789,7 @@ export class Boss {
       )
       blade.position.set(0.15, -1.15, 0.1)
       blade.rotation.set(0.2, 0.4, Math.PI / 2)
-      const edge = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.035, 6, 18, Math.PI * 1.15), new THREE.MeshBasicMaterial({ color: 0xd8ffe4 }))
+      const edge = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.04, 6, 22, Math.PI * 1.25), new THREE.MeshBasicMaterial({ color: 0xd8ffe4 }))
       edge.position.copy(blade.position)
       edge.rotation.copy(blade.rotation)
       this.hammer.add(shaft, blade, edge)

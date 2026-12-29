@@ -1,4 +1,8 @@
 import * as THREE from 'three'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { loadAssets, type LoadedAssets } from './assets'
 import { GameAudio } from './audio'
 import { buildArena, resetProps, type ArenaProp, type ArenaWorld } from './arena'
@@ -6,7 +10,7 @@ import { Boss, type BossId } from './boss'
 import { ArenaCamera } from './camera'
 import { Hud, rankFor } from './hud'
 import { Input } from './input'
-import { isMobilePerfTarget, isTouchDevice, pixelRatioCap, shadowMapSize, wantsDebugApi } from './device'
+import { initialQualityTier, isMobilePerfTarget, isTouchDevice, pixelRatioCap, shadowMapSize, wantsDebugApi, type QualityTier } from './device'
 import { dist2, formatTime, separateCircles } from './math'
 import { Player } from './player'
 import { formatRecordsLine, loadRecords, saveFightRecords } from './records'
@@ -32,6 +36,12 @@ declare global {
 
 export class Game {
   private renderer: THREE.WebGLRenderer
+  private composer: EffectComposer | null = null
+  private bloom: UnrealBloomPass | null = null
+  private quality: QualityTier = 'high'
+  private perfSum = 0
+  private perfCount = 0
+  private perfSince = 0
   private scene = new THREE.Scene()
   private canvas: HTMLCanvasElement
   private input: Input
@@ -66,21 +76,23 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
-    const mobilePerf = isMobilePerfTarget()
+    this.quality = initialQualityTier()
+    const mobilePerf = this.quality === 'fast'
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: !mobilePerf,
       powerPreference: 'high-performance',
     })
-    this.renderer.setPixelRatio(pixelRatioCap())
+    this.renderer.setPixelRatio(pixelRatioCap(this.quality))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.08
+    this.renderer.toneMappingExposure = 0.92
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = mobilePerf ? THREE.BasicShadowMap : THREE.PCFShadowMap
+    this.renderer.shadowMap.type = mobilePerf ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap
 
     this.cam = new ArenaCamera(window.innerWidth / window.innerHeight)
+    this.setupBloom()
     this.vfx = new VfxWorld(this.scene)
     this.input = new Input(canvas)
     this.bindUi()
@@ -102,7 +114,7 @@ export class Game {
         if (text) text.textContent = `${label} ${Math.round(ratio * 100)}%`
       })
       this.modelsLoaded = true
-      this.arena = buildArena(this.scene, this.assets, shadowMapSize())
+      this.arena = buildArena(this.scene, this.assets, shadowMapSize(this.quality))
       this.player = new Player(this.assets.player, {
         onSlash: (combo, origin, yaw) => this.onSlash(combo, origin, yaw),
         onShoot: (origin, dir) => this.onShoot(origin, dir),
@@ -117,7 +129,7 @@ export class Game {
       const rim = new THREE.PointLight(0xfff1dc, 1.6, 6)
       rim.position.set(0.2, 2.0, 1.1)
       this.player.root.add(rim)
-      this.boss = new Boss('crusher', this.vfx)
+      this.boss = new Boss('crusher', this.vfx, this.assets.metal)
       this.scene.add(this.boss.root)
       this.show('title-screen')
       this.hide('loading')
@@ -178,8 +190,10 @@ export class Game {
     this.hud.update(raw)
     if (draw) {
       const t0 = performance.now()
-      this.renderer.render(this.scene, this.cam.camera)
+      if (this.composer) this.composer.render()
+      else this.renderer.render(this.scene, this.cam.camera)
       this.renderMs = performance.now() - t0
+      this.watchFrameTime(raw)
     }
     this.input.endFrame()
   }
@@ -437,7 +451,7 @@ export class Game {
       this.boss.dispose()
       this.scene.remove(this.boss.root)
     }
-    this.boss = new Boss(bossId, this.vfx)
+    this.boss = new Boss(bossId, this.vfx, this.assets?.metal ?? null)
     this.scene.add(this.boss.root)
     this.mode = 'playing'
     this.hide('title-screen')
@@ -514,7 +528,7 @@ export class Game {
       this.boss.dispose()
       this.scene.remove(this.boss.root)
     }
-    this.boss = new Boss('crusher', this.vfx)
+    this.boss = new Boss('crusher', this.vfx, this.assets?.metal ?? null)
     this.scene.add(this.boss.root)
     if (this.arena) resetProps(this.arena.props)
     this.vfx.clearCombat()
@@ -528,9 +542,51 @@ export class Game {
     document.getElementById(id)?.classList.add('hidden')
   }
 
+  private setupBloom(): void {
+    if (this.quality !== 'high') {
+      this.composer = null
+      this.bloom = null
+      return
+    }
+    const composer = new EffectComposer(this.renderer)
+    composer.addPass(new RenderPass(this.scene, this.cam.camera))
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.12, 0.35, 0.9)
+    composer.addPass(this.bloom)
+    composer.addPass(new OutputPass())
+    this.composer = composer
+  }
+
+  private setQuality(tier: QualityTier): void {
+    this.quality = tier
+    this.renderer.setPixelRatio(pixelRatioCap(tier))
+    this.renderer.shadowMap.type = tier === 'fast' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap
+    if (this.arena) {
+      this.arena.sun.shadow.mapSize.set(shadowMapSize(tier), shadowMapSize(tier))
+      this.arena.sun.shadow.map?.dispose()
+      this.arena.sun.shadow.map = null
+    }
+    this.setupBloom()
+    this.onResize()
+  }
+
+  private watchFrameTime(dt: number): void {
+    if (this.quality === 'fast' || dt > 0.25) return
+    this.perfSum += dt
+    this.perfCount += 1
+    const now = performance.now()
+    if (this.perfSince === 0) this.perfSince = now
+    if (now - this.perfSince > 3000 && this.perfCount > 40) {
+      if (this.perfSum / this.perfCount > 1 / 40) this.setQuality('fast')
+      this.perfSum = 0
+      this.perfCount = 0
+      this.perfSince = now
+    }
+  }
+
   private onResize = (): void => {
-    this.renderer.setPixelRatio(pixelRatioCap())
+    this.renderer.setPixelRatio(pixelRatioCap(this.quality))
     this.renderer.setSize(window.innerWidth, window.innerHeight)
+    this.composer?.setSize(window.innerWidth, window.innerHeight)
     this.cam.resize(window.innerWidth / window.innerHeight)
     this.updateOrientationPrompt()
   }

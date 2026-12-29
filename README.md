@@ -41,3 +41,9 @@ npm run build
 ```
 
 道具模型 `drum_steel_a01`、`crate_green_a01`、`tools_jerryCan_c01` 来自 NVIDIA SimReady Assets，许可 CC BY 4.0。详见 `public/models/props/ATTRIBUTION.md`。
+
+地表与锈蚀金属贴图来自 [Poly Haven](https://polyhaven.com) 的 `aerial_rocks_02` 与 `rusty_metal_02`，许可 CC0。详见 `public/textures/ATTRIBUTION.md`。
+
+## Skills
+
+本仓库只安装了 [Open 3D Skills](https://github.com/Moh4696/open-3d-skills) 中的两个技能：`threejs-scene` 与 `site-check`，位于 `.cursor/skills/`。用户从 20 个 3D 工具里筛选后，只保留场景光照/性能方法和站点自检这两项。其余技能未安装。MIT 许可文本见 `.cursor/skills/LICENSE.open-3d-skills`。
