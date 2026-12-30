@@ -1,6 +1,7 @@
 import * as THREE from 'three'
-import { ARENA_RADIUS, PLAYER_RADIUS, approachAngle, clamp, yawFromDir } from './math'
+import { ARENA_RADIUS, PLAYER_RADIUS, approachAngle, clamp, damp, yawFromDir } from './math'
 import type { Input } from './input'
+import { PoseDriver, rigPlayerModel, type PlayerRig } from './playerRig'
 
 export type PlayerAction = 'idle' | 'move' | 'attack' | 'dash' | 'charge' | 'hurt' | 'ultimate' | 'dead'
 
@@ -44,8 +45,12 @@ export class Player {
   landSquash = 0
   stride = 0
   moveSpeed = 0
+  deathTime = 0
+  debugHold = false
 
   private model: THREE.Object3D
+  private rig: PlayerRig | null
+  private pose = new PoseDriver()
   private gauntletGlow: THREE.PointLight
   private aura: THREE.Mesh
   private events: PlayerEvents
@@ -53,14 +58,38 @@ export class Player {
   private shootCooldown = 0
   private dashDir = new THREE.Vector3(0, 0, -1)
   private wasGrounded = true
+  private runBlend = 0
+  private leanBank = 0
+  private trail: THREE.Mesh
+  private trailLife = 0
 
   constructor(model: THREE.Object3D, events: PlayerEvents) {
     this.model = model
     this.events = events
     this.visual.add(model)
     this.root.add(this.visual)
+    this.rig = rigPlayerModel(model)
     this.buildWeapon()
-    this.root.add(this.weapon)
+    if (this.rig) {
+      this.weapon.position.set(0.02, -0.3, 0.05)
+      this.weapon.rotation.set(0.15, 0, 0.2)
+      this.rig.rightHand.add(this.weapon)
+    } else {
+      this.root.add(this.weapon)
+    }
+    this.trail = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, 1.15, 18, 1, -0.4, 1.6),
+      new THREE.MeshBasicMaterial({
+        color: 0x7af0ff,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.trail.rotation.x = -Math.PI / 2
+    this.root.add(this.trail)
 
     this.aura = new THREE.Mesh(
       new THREE.SphereGeometry(1.15, 16, 12),
@@ -98,11 +127,18 @@ export class Player {
     this.ultimateTimer = 0
     this.charging = false
     this.alive = true
+    this.deathTime = 0
+    this.debugHold = false
+    this.runBlend = 0
     this.root.position.set(0, 0, 11)
     this.root.rotation.set(0, 0, 0)
     this.visual.position.set(0, 0, 0)
     this.visual.rotation.set(0, 0, 0)
     this.visual.scale.set(1, 1, 1)
+  }
+
+  get deathDone(): boolean {
+    return !this.alive && this.deathTime >= 1.35
   }
 
   get handWorld(): THREE.Vector3 {
@@ -135,6 +171,11 @@ export class Player {
   }
 
   update(dt: number, input: Input, camYaw: number, lockX: number, lockZ: number, canAct: boolean): void {
+    if (this.debugHold) {
+      this.animate(dt, this.moveSpeed > 0 ? Math.sin(this.yaw) : 0, this.moveSpeed > 0 ? Math.cos(this.yaw) : 0)
+      return
+    }
+
     this.invuln = Math.max(0, this.invuln - dt)
     this.dashAge += dt
     this.comboWindow = Math.max(0, this.comboWindow - dt)
@@ -143,6 +184,7 @@ export class Player {
     if (this.comboWindow <= 0) this.combo = 0
 
     if (!this.alive) {
+      this.deathTime += dt
       this.animate(dt, 0, 0)
       return
     }
@@ -355,31 +397,201 @@ export class Player {
 
   private animate(dt: number, moveX: number, moveZ: number): void {
     this.root.rotation.y = this.yaw
-    const bob = this.grounded && this.moveSpeed > 0.1 ? Math.sin(this.stride) * 0.06 : Math.sin(performance.now() * 0.003) * 0.015
-    this.visual.position.y = bob
+    const t = performance.now() * 0.001
+    const moving = this.moveSpeed > 0.1 && this.grounded && this.alive
+    this.runBlend = damp(this.runBlend, moving ? 1 : 0, moving ? 10 : 7, dt)
 
     const localX = moveX * Math.cos(-this.yaw) - moveZ * Math.sin(-this.yaw)
-    const localZ = moveX * Math.sin(-this.yaw) + moveZ * Math.cos(-this.yaw)
-    let leanX = clamp(-localZ * 0.08, -0.28, 0.28)
-    let leanZ = clamp(localX * 0.1, -0.32, 0.32)
-    if (this.action === 'dash') leanX = -0.42
-    if (this.action === 'attack') leanX = -0.18 - this.combo * 0.04
-    if (this.action === 'charge') leanX = 0.08
-    if (this.action === 'ultimate') leanX = -0.25
-    this.visual.rotation.x += (leanX - this.visual.rotation.x) * Math.min(1, 12 * dt)
-    this.visual.rotation.z += (leanZ - this.visual.rotation.z) * Math.min(1, 12 * dt)
+    this.leanBank = damp(this.leanBank, clamp(localX * 0.18, -0.28, 0.28), 8, dt)
+
+    const breath = Math.sin(t * 2.1)
+    const stride = this.stride
+    const swingL = Math.sin(stride)
+    const swingR = Math.sin(stride + Math.PI)
+
+    let hipsX = 0
+    let hipsY = breath * 0.012
+    let hipsZ = Math.sin(t * 0.7) * 0.03
+    let spineX = 0.04 + breath * 0.025
+    let chestY = Math.sin(t * 0.55) * 0.04
+    let headX = -0.04 + Math.sin(t * 1.3) * 0.03
+    let headY = Math.sin(t * 0.45) * 0.08
+    let lArmX = 0.12 + breath * 0.03
+    let rArmX = 0.1 + breath * 0.03
+    let lArmZ = 0.18
+    let rArmZ = -0.16
+    let lForeX = -0.25
+    let rForeX = -0.35
+    let lThighX = Math.sin(t * 0.7) * 0.03
+    let rThighX = -Math.sin(t * 0.7) * 0.03
+    let lShinX = 0.06
+    let rShinX = 0.05
+    let visualPitch = 0
+    let visualRoll = this.leanBank
+    let weaponTwist = breath * 0.08
+
+    if (this.runBlend > 0.01) {
+      const run = this.runBlend
+      hipsY += Math.abs(Math.sin(stride)) * 0.045 * run
+      hipsZ = this.leanBank * 0.4
+      spineX = 0.18 * run
+      chestY = swingL * 0.12 * run
+      lArmX = swingR * 0.85 * run
+      rArmX = swingL * 0.75 * run
+      lArmZ = 0.12
+      rArmZ = -0.1
+      lForeX = -0.55 - Math.max(0, swingR) * 0.25
+      rForeX = -0.7 - Math.max(0, swingL) * 0.2
+      lThighX = swingL * 0.85 * run
+      rThighX = swingR * 0.85 * run
+      lShinX = Math.max(0.08, -swingL) * 0.95 * run
+      rShinX = Math.max(0.08, -swingR) * 0.95 * run
+      visualPitch = 0.12 * run
+      weaponTwist = swingL * 0.2
+    }
+
+    if (!this.grounded && this.alive) {
+      const rising = this.vy > 0.4
+      visualPitch = rising ? -0.12 : 0.18
+      lThighX = rising ? -0.55 : -0.25
+      rThighX = rising ? -0.15 : 0.35
+      lShinX = rising ? 0.9 : 0.45
+      rShinX = rising ? 0.35 : 0.7
+      lArmX = rising ? -0.7 : 0.35
+      rArmX = rising ? -0.45 : 0.55
+      lForeX = -0.4
+      rForeX = -0.5
+    }
+
+    if (this.action === 'attack' || this.action === 'ultimate') {
+      const dur = this.combo === 3 || this.action === 'ultimate' ? 0.34 : 0.24
+      const elapsed = Math.max(0, dur - this.attackTimer)
+      const u = Math.min(1, elapsed / dur)
+      const wind = u < 0.28 ? u / 0.28 : 1
+      const slash = u < 0.28 ? 0 : u < 0.62 ? (u - 0.28) / 0.34 : 1
+      const recover = u < 0.62 ? 0 : (u - 0.62) / 0.38
+      const dir = this.combo === 2 ? -1 : 1
+      const heavy = this.combo === 3 || this.action === 'ultimate'
+      hipsZ = dir * (heavy ? 0.28 : 0.16) * (slash - recover * 0.6)
+      chestY = dir * (-0.55 * wind + 0.95 * slash - 0.25 * recover)
+      spineX = heavy ? -0.15 + slash * 0.45 : 0.08
+      rArmX = -1.15 * wind + (heavy ? 1.7 : 1.25) * slash - 0.35 * recover
+      rArmZ = dir * (-0.9 * wind + 1.35 * slash)
+      rForeX = -1.1 * wind + 0.35 * slash
+      lArmX = 0.35 * wind - 0.2 * slash
+      visualPitch = heavy ? 0.22 * slash : 0.08 * slash
+      weaponTwist = dir * (slash - wind) * 1.1
+      if (heavy) {
+        lThighX = -0.35 * slash
+        rThighX = 0.45 * slash
+        hipsY -= 0.04 * slash
+      }
+      this.trailLife = 0.16
+    }
+
+    if (this.action === 'dash') {
+      const u = 1 - Math.max(0, this.dashTimer) / 0.2
+      visualPitch = 0.55 + Math.sin(u * Math.PI) * 0.35
+      visualRoll = 0.28
+      hipsY = -0.22
+      lThighX = -1.1
+      rThighX = -0.7
+      lShinX = 1.3
+      rShinX = 1.15
+      lArmX = -0.8
+      rArmX = -0.6
+      spineX = 0.45
+    } else if (this.dashAge < 0.28 && this.alive) {
+      const recover = 1 - this.dashAge / 0.28
+      visualPitch = 0.25 * recover
+      hipsY = -0.06 * recover
+    }
+
+    if (this.action === 'hurt') {
+      spineX = -0.35
+      chestY = 0.2
+      headX = -0.25
+      lArmX = -0.7
+      rArmX = -0.55
+      visualPitch = -0.18
+    }
+
+    if (this.action === 'charge') {
+      spineX = 0.12
+      lArmX = -0.55
+      rArmX = -0.7
+      lForeX = -0.9
+      rForeX = -1.0
+    }
+
+    if (!this.alive) {
+      const d = this.deathTime
+      if (d < 0.35) {
+        const k = d / 0.35
+        spineX = -0.4 * k
+        visualPitch = -0.25 * k
+        lArmX = -0.8 * k
+        rArmX = -0.6 * k
+      } else if (d < 0.8) {
+        const k = (d - 0.35) / 0.45
+        visualPitch = -0.25 - 0.7 * k
+        hipsY = -0.25 * k
+        lThighX = -1.2 * k
+        rThighX = -1.0 * k
+        lShinX = 1.4 * k
+        rShinX = 1.3 * k
+      } else {
+        const k = Math.min(1, (d - 0.8) / 0.5)
+        visualPitch = -0.95 - 0.5 * k
+        hipsY = -0.25 - 0.45 * k
+        lThighX = -1.2 - 0.2 * k
+        rThighX = -1.0
+        lShinX = 1.4 - 0.8 * k
+        rShinX = 1.3 - 0.7 * k
+        lArmX = -0.3
+        rArmX = 0.4
+      }
+    }
 
     const squash = this.landSquash
-    const targetY = this.grounded ? 1 - squash * 0.16 : 1.06
-    const targetXZ = this.grounded ? 1 + squash * 0.12 : 0.94
-    this.visual.scale.x += (targetXZ - this.visual.scale.x) * Math.min(1, 14 * dt)
-    this.visual.scale.z += (targetXZ - this.visual.scale.z) * Math.min(1, 14 * dt)
-    this.visual.scale.y += (targetY - this.visual.scale.y) * Math.min(1, 14 * dt)
+    const targetY = this.grounded ? 1 - squash * 0.14 : 1.05
+    const targetXZ = this.grounded ? 1 + squash * 0.1 : 0.95
+    this.visual.scale.x = damp(this.visual.scale.x, targetXZ, 14, dt)
+    this.visual.scale.z = damp(this.visual.scale.z, targetXZ, 14, dt)
+    this.visual.scale.y = damp(this.visual.scale.y, targetY, 14, dt)
+    this.visual.rotation.x = damp(this.visual.rotation.x, visualPitch, 12, dt)
+    this.visual.rotation.z = damp(this.visual.rotation.z, visualRoll, 10, dt)
+    this.visual.position.y = damp(this.visual.position.y, hipsY, 12, dt)
 
-    const swing = this.action === 'attack' ? Math.sin((1 - this.attackTimer * 3) * Math.PI) : 0
-    this.weapon.rotation.z = -0.4 - swing * 1.4
-    this.weapon.rotation.x = swing * 0.8
-    this.weapon.position.set(0.42, 1.02 + bob, 0.18 + swing * 0.35)
+    if (this.rig) {
+      const b = this.rig.bones
+      const lam = 14
+      this.pose.dampBone(b.hips, hipsX, 0, hipsZ, lam, dt)
+      this.pose.dampBone(b.spine, spineX, 0, 0, lam, dt)
+      this.pose.dampBone(b.chest, breath * 0.03, chestY, 0, lam, dt)
+      this.pose.dampBone(b.head, headX, headY, 0, 10, dt)
+      this.pose.dampBone(b.leftArm, lArmX, 0, lArmZ, lam, dt)
+      this.pose.dampBone(b.rightArm, rArmX, 0, rArmZ, lam, dt)
+      this.pose.dampBone(b.leftForearm, lForeX, 0, 0, lam, dt)
+      this.pose.dampBone(b.rightForearm, rForeX, weaponTwist, 0, lam, dt)
+      this.pose.dampBone(b.leftThigh, lThighX, 0, 0.04, lam, dt)
+      this.pose.dampBone(b.rightThigh, rThighX, 0, -0.04, lam, dt)
+      this.pose.dampBone(b.leftShin, lShinX, 0, 0, lam, dt)
+      this.pose.dampBone(b.rightShin, rShinX, 0, 0, lam, dt)
+    }
+
+    this.trailLife = Math.max(0, this.trailLife - dt)
+    const trailMat = this.trail.material as THREE.MeshBasicMaterial
+    trailMat.opacity = this.trailLife > 0 ? Math.min(0.7, this.trailLife * 5) : 0
+    if (this.trailLife > 0) {
+      const tip = new THREE.Vector3()
+      tip.set(0, 0, 0.95)
+      this.weapon.localToWorld(tip)
+      this.root.worldToLocal(tip)
+      this.trail.position.copy(tip)
+      this.trail.rotation.z = this.yaw
+      this.trail.scale.setScalar(this.combo === 3 ? 1.35 : 1)
+    }
 
     const auraMat = this.aura.material as THREE.MeshBasicMaterial
     const auraTarget = this.charging ? 0.22 : this.action === 'ultimate' ? 0.4 : this.energy >= 100 ? 0.1 : 0
@@ -395,7 +607,7 @@ export class Player {
       for (const mat of mats) {
         const std = mat as THREE.MeshStandardMaterial
         if (!std.emissive) continue
-        if (this.invuln > 0 && this.dashTimer <= 0 && this.alive) std.emissive.setHex(0x441810)
+        if (this.invuln > 0 && this.dashTimer <= 0 && this.alive) std.emissive.setHex(0x661810)
         else if (this.charging || this.action === 'ultimate') std.emissive.setHex(0x3a2808)
         else std.emissive.setHex(0x000000)
       }

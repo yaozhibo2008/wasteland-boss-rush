@@ -26,6 +26,8 @@ interface DebugApi {
   state: () => Record<string, unknown>
   start: (mode?: StartMode) => void
   advance: (seconds?: number) => number
+  pose: (name: string) => void
+  closeup: (on: boolean) => void
 }
 
 declare global {
@@ -55,6 +57,7 @@ export class Game {
   private boss: Boss | null = null
   private showcaseBoss: Boss | null = null
   private showcase = false
+  private closeup = false
   private mode: Mode = 'loading'
   private startMode: StartMode = 'rush'
   private currentBoss: BossId = 'crusher'
@@ -203,6 +206,16 @@ export class Game {
     if (this.showcase) {
       this.cam.camera.position.set(0, 5.4, 13.5)
       this.cam.camera.lookAt(0, 3.2, 0)
+    } else if (this.closeup && this.player) {
+      const p = this.player.position
+      const yaw = this.player.yaw
+      this.cam.camera.position.set(
+        p.x + Math.sin(yaw) * 2.3 + Math.cos(yaw) * 1.5,
+        p.y + 1.55,
+        p.z + Math.cos(yaw) * 2.3 - Math.sin(yaw) * 1.5,
+      )
+      const lookY = this.player.action === 'dash' || !this.player.alive ? 0.45 : 0.95
+      this.cam.camera.lookAt(p.x, p.y + lookY, p.z)
     } else {
       this.cam.update(raw, playerPos, bossPos, this.mode === 'title' || this.mode === 'loading', this.time)
     }
@@ -244,7 +257,7 @@ export class Game {
     this.hud.setHurt(player.invuln > 0.45 && player.alive)
     this.hud.setLowHp(player.alive && player.hp / player.maxHp <= 0.32)
 
-    if (!player.alive) this.finish(false)
+    if (!player.alive && player.deathDone) this.finish(false)
     else if (!boss.alive && boss.root.visible === false) this.finish(true)
     else if (!boss.alive && this.mode === 'playing') {
       // wait for death anim; finish when hidden
@@ -797,6 +810,59 @@ export class Game {
         const steps = Math.max(1, Math.round(seconds / 0.05))
         for (let i = 0; i < steps; i++) this.frame(0.05, i === steps - 1)
         return this.frames
+      },
+      closeup: (on: boolean) => {
+        this.closeup = on
+      },
+      pose: (name: string) => {
+        const player = this.player
+        if (!player) return
+        player.debugHold = true
+        player.alive = true
+        player.grounded = true
+        player.position.y = 0
+        player.action = 'idle'
+        player.attackTimer = 0
+        player.dashTimer = 0
+        player.hurtTimer = 0
+        player.invuln = 0
+        player.landSquash = 0
+        player.vy = 0
+        player.moveSpeed = 0
+        if (name === 'idle') {
+          player.action = 'idle'
+          player.moveSpeed = 0
+        } else if (name === 'run') {
+          player.action = 'move'
+          player.moveSpeed = 8.4
+          player.stride = 1.7
+        } else if (name === 'combo1' || name === 'combo2' || name === 'combo3') {
+          player.action = 'attack'
+          player.combo = name === 'combo1' ? 1 : name === 'combo2' ? 2 : 3
+          player.attackTimer = player.combo === 3 ? 0.16 : 0.12
+        } else if (name === 'dodge') {
+          player.action = 'dash'
+          player.dashTimer = 0.1
+          player.dashAge = 0.08
+        } else if (name === 'hurt') {
+          player.action = 'hurt'
+          player.hurtTimer = 0.2
+          player.invuln = 0.5
+        } else if (name === 'jump') {
+          player.grounded = false
+          player.vy = 4
+          player.position.y = 0.8
+        } else if (name === 'land') {
+          player.grounded = true
+          player.landSquash = 1
+        } else if (name === 'death') {
+          player.alive = false
+          player.action = 'dead'
+          player.deathTime = 1.05
+          player.hp = 0
+        }
+        for (let i = 0; i < 8; i++) player.update(0.05, this.input, this.camYaw(), 0, 0, false)
+        this.frame(0.016, true)
       },
     }
   }
