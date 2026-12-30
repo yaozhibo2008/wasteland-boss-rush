@@ -4,7 +4,7 @@ import { ARENA_RADIUS, approachAngle, clamp, rand, yawFromDir } from './math'
 import type { SurfaceMaps } from './assets'
 import type { VfxWorld } from './vfx'
 
-export type BossId = 'crusher' | 'reaper'
+export type BossId = 'crusher' | 'reaper' | 'carrier'
 export type BossAttack = 'slam' | 'artillery' | 'charge' | 'laser' | 'swipe' | 'leap'
 
 export interface BossHitEvent {
@@ -21,7 +21,7 @@ interface Limb {
 
 export class Boss {
   readonly root = new THREE.Group()
-  readonly id: BossId
+  readonly id: 'crusher' | 'reaper'
   readonly displayName: string
   readonly stageLabel: string
   hp: number
@@ -65,9 +65,10 @@ export class Boss {
   private leapFrom = new THREE.Vector3()
   private leapTo = new THREE.Vector3()
   private introDone = false
+  private telegraphCue = false
   private metalMaps: SurfaceMaps | null
 
-  constructor(id: BossId, vfx: VfxWorld, metalMaps: SurfaceMaps | null = null) {
+  constructor(id: 'crusher' | 'reaper', vfx: VfxWorld, metalMaps: SurfaceMaps | null = null) {
     this.id = id
     this.vfx = vfx
     this.metalMaps = metalMaps
@@ -170,6 +171,12 @@ export class Boss {
     return hits
   }
 
+  consumeTelegraph(): boolean {
+    const cue = this.telegraphCue
+    this.telegraphCue = false
+    return cue
+  }
+
   update(dt: number, playerX: number, playerZ: number, playerY: number): void {
     this.targetX = playerX
     this.targetZ = playerZ
@@ -242,6 +249,7 @@ export class Boss {
     else this.attack = pool[Math.floor(Math.random() * pool.length)]
 
     this.state = 'telegraph'
+    this.telegraphCue = true
     this.slamFired = false
 
     if (this.attack === 'slam') {

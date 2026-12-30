@@ -36,15 +36,17 @@
           <p class="eyebrow">单人首领连战 · 日落废料场</p>
           <h1>废土终局</h1>
           <h2>铁锈巨像</h2>
-          <p class="title-lead">张延盛踏入铁锈竞技场。读懂红色危险区，用残影闪避撕开巨像的破绽。</p>
+          <p class="title-lead">张延盛踏入铁锈竞技场。先拆重锤与镰刃，再迎战悬停的蜂群母巢。</p>
 
           <div class="mode-row" role="group" aria-label="挑战模式">
             <button class="mode-btn active" data-mode="rush" type="button">连战模式</button>
             <button class="mode-btn" data-mode="crusher" type="button">铁锈重锤手</button>
             <button class="mode-btn" data-mode="reaper" type="button">辐射收割者</button>
+            <button class="mode-btn" data-mode="carrier" type="button">荒原母巢</button>
           </div>
 
           <button id="btn-start" class="primary-btn" type="button">开始挑战</button>
+          <button id="btn-help" class="ghost-btn help-btn" type="button" aria-label="操作说明">？ 操作</button>
 
           <p id="title-records" class="records-line">最佳评级 —  ·  最快通关 —  ·  最高连击 —</p>
 
@@ -54,6 +56,7 @@
             <div><kbd>左键 / J</kbd><span>三段连斩</span></div>
             <div><kbd>右键 / K</kbd><span>废料能量弹</span></div>
             <div><kbd>Shift / L</kbd><span>残影闪避</span></div>
+            <div><kbd>F</kbd><span>废土震荡波</span></div>
             <div><kbd>Q / C</kbd><span>蓄力聚气</span></div>
             <div><kbd>E / R</kbd><span>奥义裂空斩</span></div>
             <div><kbd>拖动</kbd><span>环绕视角</span></div>
@@ -81,7 +84,8 @@
         </div>
 
         <div class="top-right">
-          <button id="btn-mute" class="icon-btn" type="button" aria-label="静音">音效开</button>
+          <button id="btn-mute" class="icon-btn" type="button" aria-label="静音" aria-pressed="false">音效开</button>
+          <button id="btn-help-hud" class="icon-btn" type="button" aria-label="操作说明">？</button>
           <button id="btn-pause" class="icon-btn" type="button">暂停</button>
         </div>
 
@@ -111,8 +115,14 @@
           <div>左键 连斩</div>
           <div>右键 能量弹</div>
           <div>Shift 闪避</div>
+          <div>F 震荡波</div>
           <div>Q 聚气</div>
           <div>E 奥义</div>
+        </div>
+
+        <div id="skill-hud" class="skill-hud ready">
+          <span class="skill-label">震荡 F</span>
+          <span class="skill-track"><span class="skill-fill"></span></span>
         </div>
 
         <div id="damage-layer" class="damage-layer"></div>
@@ -126,6 +136,7 @@
             <button id="btn-touch-bolt" class="touch-btn" type="button">能量弹</button>
             <button id="btn-touch-jump" class="touch-btn" type="button">跳跃</button>
             <button id="btn-touch-dodge" class="touch-btn" type="button">闪避</button>
+            <button id="btn-touch-shock" class="touch-btn shock ready" type="button"><span class="skill-label">震荡</span><span class="skill-track"><span class="skill-fill"></span></span></button>
             <button id="btn-touch-attack" class="touch-btn attack" type="button">攻击</button>
           </div>
         </div>
@@ -163,13 +174,34 @@
         </div>
       </div>
 
+      <div id="onboard-screen" class="overlay onboard-screen hidden">
+        <div class="onboard-card">
+          <p class="eyebrow">十秒上手</p>
+          <h2>操作说明</h2>
+          <div id="onboard-desktop" class="onboard-copy">
+            <p><b>WASD</b> 移动</p>
+            <p><b>左键</b> 三段连招</p>
+            <p><b>右键</b> 能量弹</p>
+            <p><b>Shift</b> 闪避</p>
+            <p><b>F</b> 震荡波</p>
+            <p><b>E</b> 奥义</p>
+          </div>
+          <div id="onboard-mobile" class="onboard-copy hidden">
+            <p><b>左下摇杆</b> 移动</p>
+            <p><b>右下</b> 攻击 · 闪避 · 震荡 · 能量弹 · 奥义</p>
+          </div>
+          <button id="btn-onboard-close" class="primary-btn" type="button">知道了</button>
+        </div>
+      </div>
+
       <div id="result-screen" class="overlay hidden">
         <div class="modal result-modal">
           <p id="result-eyebrow" class="eyebrow">战斗结束</p>
           <h2 id="result-title">胜利</h2>
           <div class="rank-badge" id="result-rank">S</div>
           <ul class="result-stats">
-            <li><span>用时</span><b id="stat-time">0:00</b></li>
+            <li><span>通关用时</span><b id="stat-time">0:00</b></li>
+            <li><span>受击次数</span><b id="stat-hits">0</b></li>
             <li><span>极限闪避</span><b id="stat-dodge">0</b></li>
             <li><span>最高连击</span><b id="stat-combo">0</b></li>
             <li><span>承受伤害</span><b id="stat-damage">0</b></li>

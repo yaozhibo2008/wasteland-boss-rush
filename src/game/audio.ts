@@ -114,6 +114,43 @@ export class GameAudio {
     this.noiseSweep(50, 0.35, 0.16, 200)
   }
 
+  telegraph(): void {
+    this.tone(140, 0.16, 'square', 0.06, 90)
+    this.tone(420, 0.1, 'triangle', 0.04, 260)
+  }
+
+  summon(): void {
+    this.tone(180, 0.22, 'sawtooth', 0.08, 520)
+    this.noiseSweep(900, 0.18, 0.1, 240)
+  }
+
+  volley(): void {
+    this.tone(760, 0.08, 'sawtooth', 0.07, 240)
+    this.noiseSweep(1200, 0.1, 0.1, 400)
+  }
+
+  laser(): void {
+    this.tone(90, 0.28, 'sawtooth', 0.08, 40)
+    this.tone(640, 0.2, 'triangle', 0.06, 180)
+  }
+
+  shockwave(): void {
+    this.tone(70, 0.28, 'sine', 0.16, 28)
+    this.tone(320, 0.18, 'triangle', 0.1, 80)
+    this.noiseSweep(180, 0.24, 0.2, 1400)
+  }
+
+  victory(): void {
+    this.tone(392, 0.16, 'triangle', 0.1, 392)
+    this.tone(523, 0.18, 'triangle', 0.1, 523)
+    this.tone(659, 0.28, 'triangle', 0.12, 784)
+  }
+
+  defeat(): void {
+    this.tone(196, 0.28, 'sawtooth', 0.1, 110)
+    this.tone(146, 0.4, 'sine', 0.08, 70)
+  }
+
   ui(): void {
     this.tone(480, 0.06, 'triangle', 0.05, 320)
   }

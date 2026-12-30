@@ -3,7 +3,7 @@ import { ARENA_RADIUS, PLAYER_RADIUS, approachAngle, clamp, damp, yawFromDir } f
 import type { Input } from './input'
 import { PoseDriver, rigPlayerModel, type PlayerRig } from './playerRig'
 
-export type PlayerAction = 'idle' | 'move' | 'attack' | 'dash' | 'charge' | 'hurt' | 'ultimate' | 'dead'
+export type PlayerAction = 'idle' | 'move' | 'attack' | 'dash' | 'charge' | 'hurt' | 'ultimate' | 'shock' | 'dead'
 
 export interface PlayerEvents {
   onSlash: (combo: number, origin: THREE.Vector3, yaw: number) => void
@@ -12,6 +12,7 @@ export interface PlayerEvents {
   onJump: () => void
   onLand: (hard: boolean) => void
   onUltimate: () => void
+  onShockwave: () => void
   onChargeStart: () => void
   onChargeStop: () => void
 }
@@ -39,6 +40,8 @@ export class Player {
   comboWindow = 0
   hurtTimer = 0
   ultimateTimer = 0
+  shockTimer = 0
+  skillCooldown = 0
   charging = false
   alive = true
   coyote = 0
@@ -125,6 +128,8 @@ export class Player {
     this.combo = 0
     this.hurtTimer = 0
     this.ultimateTimer = 0
+    this.shockTimer = 0
+    this.skillCooldown = 0
     this.charging = false
     this.alive = true
     this.deathTime = 0
@@ -180,6 +185,7 @@ export class Player {
     this.dashAge += dt
     this.comboWindow = Math.max(0, this.comboWindow - dt)
     this.shootCooldown = Math.max(0, this.shootCooldown - dt)
+    this.skillCooldown = Math.max(0, this.skillCooldown - dt)
     this.landSquash = Math.max(0, this.landSquash - dt * 4)
     if (this.comboWindow <= 0) this.combo = 0
 
@@ -204,6 +210,15 @@ export class Player {
       this.applyGravity(dt)
       this.animate(dt, 0, 0)
       if (this.hurtTimer <= 0) this.action = 'idle'
+      return
+    }
+
+    if (this.shockTimer > 0) {
+      this.shockTimer -= dt
+      this.action = 'shock'
+      this.applyGravity(dt)
+      this.animate(dt, 0, 0)
+      if (this.shockTimer <= 0) this.action = 'idle'
       return
     }
 
@@ -247,6 +262,7 @@ export class Player {
     if (canAct && (input.consumeRight() || input.just('KeyK')) && this.shootCooldown <= 0) this.shoot(lockX, lockZ)
 
     if (canAct && (input.just('KeyE') || input.just('KeyR')) && this.energy >= 100) this.startUltimate()
+    if (canAct && input.just('KeyF') && this.skillCooldown <= 0) this.startShockwave()
 
     if (this.attackTimer > 0) {
       this.attackTimer -= dt
@@ -350,6 +366,14 @@ export class Player {
     if (dir.lengthSq() < 0.01) dir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))
     this.events.onShoot(origin, dir)
     this.addEnergy(2)
+  }
+
+  private startShockwave(): void {
+    this.skillCooldown = 9
+    this.shockTimer = 0.32
+    this.invuln = Math.max(this.invuln, 0.35)
+    this.action = 'shock'
+    this.events.onShockwave()
   }
 
   private startUltimate(): void {
@@ -514,6 +538,15 @@ export class Player {
       lArmX = -0.7
       rArmX = -0.55
       visualPitch = -0.18
+    }
+
+    if (this.action === 'shock') {
+      spineX = 0.2
+      lArmX = -1.15
+      rArmX = -1.05
+      lArmZ = 0.7
+      rArmZ = -0.7
+      visualPitch = 0.12
     }
 
     if (this.action === 'charge') {

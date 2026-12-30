@@ -7,6 +7,7 @@ import { loadAssets, type LoadedAssets } from './assets'
 import { GameAudio } from './audio'
 import { buildArena, resetProps, type ArenaProp, type ArenaWorld } from './arena'
 import { Boss, type BossId } from './boss'
+import { SwarmBoss } from './swarm'
 import { ArenaCamera } from './camera'
 import { Hud, rankFor } from './hud'
 import { Input } from './input'
@@ -18,6 +19,7 @@ import { VfxWorld } from './vfx'
 
 type Mode = 'loading' | 'title' | 'playing' | 'paused' | 'victory' | 'defeat'
 type StartMode = 'rush' | BossId
+type FightBoss = Boss | SwarmBoss
 
 interface DebugApi {
   ready: boolean
@@ -28,6 +30,7 @@ interface DebugApi {
   advance: (seconds?: number) => number
   pose: (name: string) => void
   closeup: (on: boolean) => void
+  finish: (victory: boolean) => void
 }
 
 declare global {
@@ -54,7 +57,7 @@ export class Game {
   private assets: LoadedAssets | null = null
   private arena: ArenaWorld | null = null
   private player: Player | null = null
-  private boss: Boss | null = null
+  private boss: FightBoss | null = null
   private showcaseBoss: Boss | null = null
   private showcase = false
   private closeup = false
@@ -71,6 +74,7 @@ export class Game {
   private maxCombo = 0
   private perfectDodges = 0
   private damageTaken = 0
+  private hitCount = 0
   private ultimateHits = 0
   private ultimateTick = 0
   private errors: string[] = []
@@ -128,6 +132,7 @@ export class Game {
         onJump: () => this.audio.jump(),
         onLand: (hard) => { if (hard) this.audio.land() },
         onUltimate: () => this.onUltimate(),
+        onShockwave: () => this.onShockwave(),
         onChargeStart: () => this.audio.chargeStart(),
         onChargeStop: () => this.audio.chargeStop(),
       })
@@ -141,6 +146,7 @@ export class Game {
       this.hide('loading')
       this.mode = 'title'
       this.maybeEnterShowcase()
+      this.maybeShowOnboarding()
       this.exposeDebug()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -241,6 +247,7 @@ export class Game {
     player.update(dt, this.input, this.camYaw(), boss.position.x, boss.position.z, true)
     this.resolvePlayerProps(player)
     boss.update(dt, player.position.x, player.position.z, player.position.y)
+    this.playBossCues(boss)
 
     this.resolveMelee(player, boss)
     this.resolveProjectiles(player, boss)
@@ -253,6 +260,7 @@ export class Game {
 
     this.hud.setBoss(boss.displayName, boss.stageLabel, boss.phaseLabel, boss.phase === 2, boss.hp, boss.maxHp)
     this.hud.setPlayer(player.hp, player.maxHp, player.stamina, player.energy)
+    this.hud.setSkill(player.skillCooldown)
     this.hud.setCombo(this.combo)
     this.hud.setHurt(player.invuln > 0.45 && player.alive)
     this.hud.setLowHp(player.alive && player.hp / player.maxHp <= 0.32)
@@ -289,6 +297,48 @@ export class Game {
     }
   }
 
+  private onShockwave(): void {
+    const player = this.player
+    const boss = this.boss
+    if (!player) return
+    this.audio.shockwave()
+    this.vfx.shockwave(player.position)
+    this.cam.addShake(0.28)
+    this.hud.showCallout('废土震荡波', 0.7)
+    const radius = 6.4
+    for (let i = this.vfx.projectiles.length - 1; i >= 0; i--) {
+      const p = this.vfx.projectiles[i]
+      if (p.fromPlayer) continue
+      if (dist2(p.mesh.position.x, p.mesh.position.z, player.position.x, player.position.z) < radius ** 2) {
+        this.vfx.removeProjectile(i)
+      }
+    }
+    if (boss instanceof SwarmBoss) {
+      const killed = boss.shockwave(player.position.x, player.position.z, radius)
+      if (killed > 0) {
+        player.addEnergy(10 * killed)
+        this.hud.showCallout('无人机击破 · 核心暴露', 0.9)
+      }
+    }
+    if (boss?.alive && dist2(player.position.x, player.position.z, boss.position.x, boss.position.z) < (radius + boss.radius) ** 2) {
+      this.applyBossDamage(boss, player, 22, player.position.x, player.position.z, true, 6)
+    }
+    this.hitPropsNear(player.position.x, player.position.z, radius, 18, player)
+  }
+
+  private playBossCues(boss: FightBoss): void {
+    if (boss instanceof SwarmBoss) {
+      for (const cue of boss.consumeCues()) {
+        if (cue === 'summon') this.audio.summon()
+        else if (cue === 'volley') this.audio.volley()
+        else if (cue === 'laser') this.audio.laser()
+        else this.audio.telegraph()
+      }
+      return
+    }
+    if (boss.consumeTelegraph()) this.audio.telegraph()
+  }
+
   private onUltimate(): void {
     this.audio.ultimate()
     this.hud.flashScreen(0.85)
@@ -301,7 +351,7 @@ export class Game {
     if (this.player) this.vfx.auraBurst(this.player.position, 0xffe08a)
   }
 
-  private resolveMelee(player: Player, boss: Boss): void {
+  private resolveMelee(player: Player, boss: FightBoss): void {
     const hit = player.consumeAttackHit()
     if (!hit || !boss.alive) return
     const dx = boss.position.x - player.position.x
@@ -312,14 +362,36 @@ export class Game {
       this.applyBossDamage(boss, player, hit.damage, player.position.x, player.position.z, hit.combo === 3, hit.combo === 3 ? 10 : 6)
     }
     this.hitPropsNear(player.position.x, player.position.z, hit.range, hit.damage, player)
+    this.hitDronesNear(player.position.x + Math.sin(player.yaw) * 1.6, player.position.z + Math.cos(player.yaw) * 1.6, hit.range, hit.damage, player)
   }
 
-  private resolveProjectiles(player: Player, boss: Boss): void {
+  private resolveProjectiles(player: Player, boss: FightBoss): void {
     for (let i = this.vfx.projectiles.length - 1; i >= 0; i--) {
       const p = this.vfx.projectiles[i]
       if (p.fromPlayer && boss.alive) {
         if (dist2(p.mesh.position.x, p.mesh.position.z, boss.position.x, boss.position.z) < (boss.radius + p.radius) ** 2 && p.mesh.position.y < 7) {
           this.applyBossDamage(boss, player, p.damage, player.position.x, player.position.z, false, 4, p.mesh.position)
+          this.vfx.removeProjectile(i)
+          continue
+        }
+        if (this.hitDroneAt(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z, p.radius, p.damage, player)) {
+          this.vfx.removeProjectile(i)
+          continue
+        }
+      }
+      if (!p.fromPlayer && p.contact && player.alive) {
+        const dy = Math.abs(p.mesh.position.y - (player.position.y + 1.05))
+        if (dist2(p.mesh.position.x, p.mesh.position.z, player.position.x, player.position.z) < (0.55 + p.radius) ** 2 && dy < 1.3) {
+          const perfect = player.dashAge < 0.22 || (player.dashTimer > 0 && player.dashAge < 0.28)
+          if (perfect) this.triggerPerfect()
+          else if (player.takeDamage(p.damage, p.mesh.position.x, p.mesh.position.z)) {
+            this.damageTaken += p.damage
+            this.hitCount += 1
+            this.audio.hurt()
+            this.cam.addShake(0.22)
+            this.hud.spawnDamage(`-${Math.round(p.damage)}`, player.position.clone().setY(2.1), this.cam.camera, 'hurt')
+            this.combo = 0
+          }
           this.vfx.removeProjectile(i)
           continue
         }
@@ -332,7 +404,7 @@ export class Game {
     }
   }
 
-  private resolveBossHits(player: Player, boss: Boss): void {
+  private resolveBossHits(player: Player, boss: FightBoss): void {
     const hits = boss.consumeHits()
     for (const hit of hits) {
       this.explodeCansNear(hit.x, hit.z, hit.radius + 1.2, boss)
@@ -346,6 +418,7 @@ export class Game {
         }
         if (player.takeDamage(hit.damage, hit.x, hit.z)) {
           this.damageTaken += hit.damage
+          this.hitCount += 1
           this.audio.hurt()
           this.cam.addShake(0.32)
           this.hud.spawnDamage(`-${Math.round(hit.damage)}`, player.position.clone().setY(2.1), this.cam.camera, 'hurt')
@@ -355,7 +428,7 @@ export class Game {
     }
   }
 
-  private resolveUltimate(player: Player, boss: Boss, raw: number): void {
+  private resolveUltimate(player: Player, boss: FightBoss, raw: number): void {
     if (this.ultimateHits <= 0 || !boss.alive) return
     this.ultimateTick -= raw
     if (this.ultimateTick > 0) return
@@ -435,6 +508,7 @@ export class Game {
       if (this.player && dist2(prop.x, prop.z, this.player.position.x, this.player.position.z) < 4.2 ** 2) {
         if (this.player.takeDamage(12, prop.x, prop.z)) {
           this.damageTaken += 12
+          this.hitCount += 1
           this.hud.spawnDamage('-12', this.player.position.clone().setY(2), this.cam.camera, 'hurt')
         }
       }
@@ -445,7 +519,7 @@ export class Game {
     }
   }
 
-  private explodeCansNear(x: number, z: number, radius: number, _boss: Boss | null): void {
+  private explodeCansNear(x: number, z: number, radius: number, _boss: FightBoss | null): void {
     if (!this.arena) return
     for (const prop of this.arena.props) {
       if (!prop.alive || !prop.explosive) continue
@@ -457,9 +531,11 @@ export class Game {
     if (this.mode !== 'playing') return
     this.mode = victory ? 'victory' : 'defeat'
     this.audio.chargeStop()
-    const next = victory && this.startMode === 'rush' && this.currentBoss === 'crusher'
+    if (victory) this.audio.victory()
+    else this.audio.defeat()
+    const next = victory && this.startMode === 'rush' && this.currentBoss !== 'carrier'
     const rank = rankFor(this.fightTime, this.perfectDodges, this.damageTaken, victory)
-    saveFightRecords({ rank, time: this.fightTime, combo: this.maxCombo, victory })
+    saveFightRecords({ rank, time: this.fightTime, combo: this.maxCombo, hits: this.hitCount, victory })
     this.refreshRecords()
     this.hud.showResult({
       victory,
@@ -468,6 +544,7 @@ export class Game {
       dodges: this.perfectDodges,
       combo: this.maxCombo,
       damage: this.damageTaken,
+      hits: this.hitCount,
       next,
     })
     this.show('result-screen')
@@ -483,6 +560,7 @@ export class Game {
     this.maxCombo = 0
     this.perfectDodges = 0
     this.damageTaken = 0
+    this.hitCount = 0
     this.hitstop = 0
     this.bulletTime = 0
     this.ultimateHits = 0
@@ -493,7 +571,9 @@ export class Game {
       this.boss.dispose()
       this.scene.remove(this.boss.root)
     }
-    this.boss = new Boss(bossId, this.vfx, this.assets?.metal ?? null)
+    this.boss = bossId === 'carrier'
+      ? new SwarmBoss(this.vfx, this.quality === 'fast')
+      : new Boss(bossId, this.vfx, this.assets?.metal ?? null)
     this.scene.add(this.boss.root)
     this.mode = 'playing'
     this.hide('title-screen')
@@ -504,13 +584,15 @@ export class Game {
     this.clock.getDelta()
     if (this.player && this.boss) this.cam.snap(this.player.position, this.boss.position)
     this.audio.bossRoar()
-    this.hud.showCallout(bossId === 'crusher' ? '铁锈重锤手 来袭' : '辐射收割者 来袭', 1.4)
+    const callout = bossId === 'crusher' ? '铁锈重锤手 来袭' : bossId === 'reaper' ? '辐射收割者 来袭' : '蜂群主宰 · 荒原母巢 来袭'
+    this.hud.showCallout(callout, 1.4)
   }
 
   private startSelected(): void {
     this.audio.unlock()
     this.audio.ui()
     if (this.startMode === 'reaper') this.beginFight('reaper', true)
+    else if (this.startMode === 'carrier') this.beginFight('carrier', true)
     else this.beginFight('crusher', true)
   }
 
@@ -548,12 +630,43 @@ export class Game {
       this.audio.unlock()
       this.beginFight(this.startMode === 'rush' ? 'crusher' : this.currentBoss, true)
     })
-    document.getElementById('btn-next')?.addEventListener('click', () => this.beginFight('reaper', false))
+    document.getElementById('btn-next')?.addEventListener('click', () => {
+      const nextBoss: BossId = this.currentBoss === 'crusher' ? 'reaper' : 'carrier'
+      this.beginFight(nextBoss, false)
+    })
     document.getElementById('btn-result-title')?.addEventListener('click', () => this.toTitle())
     document.getElementById('btn-mute')?.addEventListener('click', () => {
       this.audio.unlock()
       this.hud.setMuted(this.audio.toggleMute())
     })
+    document.getElementById('btn-help')?.addEventListener('click', () => this.showOnboarding())
+    document.getElementById('btn-help-hud')?.addEventListener('click', () => this.showOnboarding())
+    document.getElementById('btn-onboard-close')?.addEventListener('click', () => this.hideOnboarding())
+  }
+
+  private maybeShowOnboarding(): void {
+    try {
+      if (localStorage.getItem('wasteland-boss-rush-onboarded') === '1') return
+    } catch {
+      /* private mode */
+    }
+    this.showOnboarding()
+  }
+
+  private showOnboarding(): void {
+    const mobile = isTouchDevice()
+    document.getElementById('onboard-desktop')?.classList.toggle('hidden', mobile)
+    document.getElementById('onboard-mobile')?.classList.toggle('hidden', !mobile)
+    this.show('onboard-screen')
+  }
+
+  private hideOnboarding(): void {
+    this.hide('onboard-screen')
+    try {
+      localStorage.setItem('wasteland-boss-rush-onboarded', '1')
+    } catch {
+      /* private mode */
+    }
   }
 
   private toTitle(): void {
@@ -660,7 +773,7 @@ export class Game {
   }
 
   private applyBossDamage(
-    boss: Boss,
+    boss: FightBoss,
     player: Player,
     amount: number,
     fromX: number,
@@ -776,6 +889,37 @@ export class Game {
     hold('btn-touch-jump', 'Space')
     hold('btn-touch-bolt', 'KeyK')
     hold('btn-touch-ult', 'KeyE')
+    hold('btn-touch-shock', 'KeyF')
+  }
+
+  private hitDronesNear(x: number, z: number, range: number, damage: number, player: Player): void {
+    const boss = this.boss
+    if (!(boss instanceof SwarmBoss)) return
+    for (const drone of boss.droneTargets()) {
+      if (dist2(x, z, drone.x, drone.z) < (range + drone.radius) ** 2) {
+        this.rewardDroneKill(boss.damageDrone(drone.index, damage), player, drone)
+      }
+    }
+  }
+
+  private hitDroneAt(x: number, y: number, z: number, radius: number, damage: number, player: Player): boolean {
+    const boss = this.boss
+    if (!(boss instanceof SwarmBoss)) return false
+    for (const drone of boss.droneTargets()) {
+      if (dist2(x, z, drone.x, drone.z) < (drone.radius + radius) ** 2 && Math.abs(y - drone.y) < 1.2) {
+        this.rewardDroneKill(boss.damageDrone(drone.index, damage), player, drone)
+        return true
+      }
+    }
+    return false
+  }
+
+  private rewardDroneKill(killed: boolean, player: Player, drone: { x: number; y: number; z: number }): void {
+    this.audio.hit(true)
+    this.hud.spawnDamage(killed ? '击破' : '命中', new THREE.Vector3(drone.x, drone.y + 0.6, drone.z), this.cam.camera, killed ? 'crit' : 'normal')
+    if (!killed) return
+    player.addEnergy(14)
+    this.hud.showCallout('无人机击破 · 核心暴露', 0.8)
   }
 
   private exposeDebug(): void {
@@ -813,6 +957,14 @@ export class Game {
       },
       closeup: (on: boolean) => {
         this.closeup = on
+      },
+      finish: (victory: boolean) => {
+        if (this.player && !victory) {
+          this.player.alive = false
+          this.player.deathTime = 1.4
+          this.player.hp = 0
+        }
+        this.finish(victory)
       },
       pose: (name: string) => {
         const player = this.player

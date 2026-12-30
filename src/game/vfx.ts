@@ -16,6 +16,7 @@ export interface Projectile {
   damage: number
   fromPlayer: boolean
   radius: number
+  contact: boolean
 }
 
 export interface DangerZone {
@@ -270,7 +271,27 @@ export class VfxWorld {
     })
   }
 
-  spawnBolt(origin: THREE.Vector3, dir: THREE.Vector3, fromPlayer: boolean, damage: number, color: number): void {
+  shockwave(pos: THREE.Vector3): void {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, 0.85, 36),
+      new THREE.MeshBasicMaterial({ color: 0x9af7ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+    )
+    ring.rotation.x = -Math.PI / 2
+    ring.position.copy(pos)
+    ring.position.y = 0.12
+    this.group.add(ring)
+    this.timed.push({
+      object: ring,
+      life: 0.42,
+      max: 0.42,
+      update: (t) => {
+        ring.scale.setScalar(1 + t * 9)
+        ;(ring.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t)
+      },
+    })
+  }
+
+  spawnBolt(origin: THREE.Vector3, dir: THREE.Vector3, fromPlayer: boolean, damage: number, color: number, contact = false): void {
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(fromPlayer ? 0.16 : 0.28, 10, 10),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }),
@@ -286,6 +307,7 @@ export class VfxWorld {
       damage,
       fromPlayer,
       radius: fromPlayer ? 0.28 : 0.4,
+      contact,
     })
   }
 

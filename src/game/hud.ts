@@ -79,6 +79,23 @@ export class Hud {
 
   setMuted(muted: boolean): void {
     this.muteBtn.textContent = muted ? '音效关' : '音效开'
+    this.muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false')
+  }
+
+  setSkill(cooldown: number, max = 9): void {
+    const ready = cooldown <= 0
+    const label = ready ? '震荡 F' : `${cooldown.toFixed(1)}s`
+    const fill = ready ? 100 : Math.max(0, (1 - cooldown / max) * 100)
+    for (const id of ['skill-hud', 'btn-touch-shock']) {
+      const el = document.getElementById(id)
+      if (!el) continue
+      el.classList.toggle('cooling', !ready)
+      el.classList.toggle('ready', ready)
+      const text = el.querySelector('.skill-label')
+      if (text) text.textContent = id === 'btn-touch-shock' ? (ready ? '震荡' : `${Math.ceil(cooldown)}`) : label
+      const bar = el.querySelector('.skill-fill') as HTMLElement | null
+      if (bar) bar.style.width = `${fill}%`
+    }
   }
 
   setLowHp(on: boolean): void {
@@ -115,12 +132,14 @@ export class Hud {
     dodges: number
     combo: number
     damage: number
+    hits: number
     next: boolean
   }): void {
     document.getElementById('result-eyebrow')!.textContent = opts.victory ? '首领击破' : '幸存者倒下'
     document.getElementById('result-title')!.textContent = opts.victory ? '胜利' : '败北'
     document.getElementById('result-rank')!.textContent = opts.rank
     document.getElementById('stat-time')!.textContent = formatTime(opts.time)
+    document.getElementById('stat-hits')!.textContent = String(opts.hits)
     document.getElementById('stat-dodge')!.textContent = String(opts.dodges)
     document.getElementById('stat-combo')!.textContent = String(opts.combo)
     document.getElementById('stat-damage')!.textContent = String(Math.round(opts.damage))

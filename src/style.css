@@ -453,6 +453,60 @@ kbd {
 #btn-touch-bolt { right: 86px; bottom: 18px; }
 #btn-touch-jump { right: 8px; bottom: 92px; }
 #btn-touch-dodge { right: 158px; bottom: 18px; }
+#btn-touch-shock { right: 158px; bottom: 92px; }
+.touch-buttons { width: 236px; height: 176px; }
+
+.skill-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  min-width: 148px;
+  padding: 8px 12px 10px;
+  border: 1px solid rgba(111, 231, 255, 0.55);
+  background: rgba(8, 16, 24, 0.72);
+  color: #d8fbff;
+  text-align: center;
+  letter-spacing: 0.08em;
+}
+.skill-hud.cooling, .touch-btn.cooling { opacity: 0.55; }
+.skill-hud.ready, .touch-btn.shock.ready { box-shadow: 0 0 16px rgba(111, 231, 255, 0.35); }
+.skill-track {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.skill-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #3aa0c8, #9af7ff);
+}
+.touch-btn.shock .skill-track { position: absolute; left: 10px; right: 10px; bottom: 8px; margin: 0; }
+.touch-btn.shock .skill-label { display: block; margin-top: -4px; }
+
+.help-btn { margin-left: 8px; }
+.onboard-screen { z-index: 12; }
+.onboard-card {
+  width: min(460px, 100%);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 22px 22px 18px;
+}
+.onboard-card h2 { margin: 6px 0 12px; color: #ffe7c2; }
+.onboard-copy {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+  margin-bottom: 16px;
+}
+.onboard-copy p { margin: 0; color: var(--sand); }
+.onboard-copy b { color: var(--cyan); }
+
+body.touch-play .skill-hud { display: none; }
+body.touch-play .top-right { right: 8px; }
 
 .orient-prompt {
   position: absolute;
@@ -477,7 +531,7 @@ kbd {
 body.touch-play .player-hud {
   left: 12px;
   bottom: auto;
-  top: 78px;
+  top: 104px;
   width: min(250px, 46vw);
   padding: 8px;
 }
@@ -511,6 +565,6 @@ body.touch-play .icon-btn { padding: 6px 8px; font-size: 12px; }
   .title-panel h1 { font-size: 36px; }
   .title-panel h2 { font-size: 24px; }
   .controls-grid { display: none; }
-  body.touch-play .player-hud { top: 76px; width: min(230px, 40vw); }
+  body.touch-play .player-hud { top: 100px; width: min(230px, 40vw); }
   body.touch-play .boss-hud { top: 6px; }
 }
