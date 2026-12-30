@@ -317,8 +317,8 @@ kbd {
   animation: dmg-float 0.8s ease-out forwards;
   pointer-events: none;
 }
-.dmg.crit { color: #ffd36a; font-size: 28px; }
-.dmg.core { color: #ffe27a; font-size: 30px; text-shadow: 0 0 12px #ff9a3c, 0 2px 0 #3a140c; }
+.dmg.crit { color: #ffd36a; font-size: 30px; letter-spacing: 0.04em; }
+.dmg.core { color: #fff1a8; font-size: 32px; text-shadow: 0 0 14px #ff9a3c, 0 0 4px #fff, 0 2px 0 #3a140c; }
 .dmg.hurt { color: #ff7a68; }
 .dmg.heal { color: #8dffd2; }
 

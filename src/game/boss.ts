@@ -42,7 +42,10 @@ export class Boss {
   private pod = new THREE.Group()
   private thrusters: THREE.Mesh[] = []
   private coreLight: THREE.PointLight
-  private flashMats: Array<{ mat: THREE.MeshStandardMaterial; emissive: THREE.Color; intensity: number }> = []
+  private flashMats: Array<{ mat: THREE.MeshStandardMaterial; color: THREE.Color; emissive: THREE.Color; intensity: number }> = []
+  private flames: THREE.Mesh[] = []
+  private halos: THREE.Mesh[] = []
+  private thrusterFlare = 0
   private flinch = 0
   lastHitCore = false
   private vfx: VfxWorld
@@ -144,8 +147,9 @@ export class Boss {
     const dealt = core ? Math.round(amount * 1.55) : amount
     this.lastHitCore = core
     this.hp = Math.max(0, this.hp - dealt)
-    this.hitFlash = core ? 0.12 : 0.08
+    this.hitFlash = core ? 0.16 : 0.12
     this.flinch = core ? 0.28 : 0.18
+    this.thrusterFlare = 0.35
     if (this.phase === 1 && this.hp <= this.maxHp * 0.5) {
       this.phase = 2
       this.setCoreColor(true)
@@ -400,7 +404,7 @@ export class Boss {
   private resetPose(): void {
     this.torso.position.y = 3.6
     this.torso.position.z = 0
-    this.torso.rotation.x = 0
+    this.torso.rotation.x = this.id === 'crusher' ? 0.16 : 0.22
     this.leftLeg.rotation.x = 0
     this.rightLeg.rotation.x = 0
     this.pod.rotation.x = 0
@@ -463,9 +467,30 @@ export class Boss {
     const coreMat = this.core.material as THREE.MeshStandardMaterial
     coreMat.emissiveIntensity = (this.phase === 2 ? 3.4 : 2.1) * flash
     this.applyHitFlash()
+    this.updateBossFx(dt)
     const flinchAmt = this.flinch > 0 ? this.flinch / 0.28 : 0
-    this.torso.rotation.x = flinchAmt * 0.28
+    const hunch = this.id === 'crusher' ? 0.16 : 0.22
+    this.torso.rotation.x = hunch + flinchAmt * 0.28
     this.torso.position.z = -flinchAmt * 0.22
+  }
+
+  private updateBossFx(dt: number): void {
+    this.thrusterFlare = Math.max(0, this.thrusterFlare - dt)
+    const attacking = this.state === 'attack' || this.state === 'telegraph'
+    const flare = (attacking ? 1.35 : 0.85) + this.thrusterFlare * 1.4
+    const t = performance.now() * 0.012
+    this.flames.forEach((flame, i) => {
+      const flicker = 0.75 + Math.sin(t + i * 1.7) * 0.22 + Math.sin(t * 2.3 + i) * 0.12
+      flame.scale.set(0.85 + flicker * 0.2, flare * flicker, 0.85 + flicker * 0.2)
+      const mat = flame.material as THREE.MeshBasicMaterial
+      mat.opacity = 0.45 + flicker * 0.35
+    })
+    this.halos.forEach((halo, i) => {
+      halo.rotation.z += dt * (0.8 + i * 0.35)
+      halo.rotation.x += dt * 0.25
+      const s = 1 + Math.sin(performance.now() * 0.005 + i) * 0.08
+      halo.scale.setScalar(s)
+    })
   }
 
   private collectFlashMats(): void {
@@ -480,6 +505,7 @@ export class Boss {
         if (mesh === this.core) continue
         this.flashMats.push({
           mat: std,
+          color: std.color.clone(),
           emissive: std.emissive.clone(),
           intensity: std.emissiveIntensity,
         })
@@ -491,9 +517,11 @@ export class Boss {
     const on = this.hitFlash > 0
     for (const entry of this.flashMats) {
       if (on) {
-        entry.mat.emissive.setHex(this.lastHitCore ? 0xffe2a0 : 0xffffff)
-        entry.mat.emissiveIntensity = Math.max(entry.intensity, this.lastHitCore ? 0.7 : 0.35)
+        entry.mat.color.lerp(new THREE.Color(0xffffff), 0.72)
+        entry.mat.emissive.setHex(this.lastHitCore ? 0xfff2c4 : 0xffffff)
+        entry.mat.emissiveIntensity = this.lastHitCore ? 1.15 : 0.95
       } else {
+        entry.mat.color.copy(entry.color)
         entry.mat.emissive.copy(entry.emissive)
         entry.mat.emissiveIntensity = entry.intensity
       }
@@ -528,6 +556,27 @@ export class Boss {
     parent.add(crack)
   }
 
+  private addBolt(parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number): void {
+    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 8), mat)
+    bolt.rotation.x = Math.PI / 2
+    bolt.position.set(x, y, z)
+    parent.add(bolt)
+  }
+
+  private makeCrescentGeometry(): THREE.ExtrudeGeometry {
+    const shape = new THREE.Shape()
+    shape.absarc(0, 0, 1.85, -0.35, Math.PI * 1.22, false)
+    shape.absarc(0.18, 0.02, 1.28, Math.PI * 1.18, -0.28, true)
+    return new THREE.ExtrudeGeometry(shape, {
+      depth: 0.1,
+      bevelEnabled: true,
+      bevelThickness: 0.035,
+      bevelSize: 0.03,
+      bevelSegments: 2,
+      curveSegments: 18,
+    })
+  }
+
   private build(): void {
     const kind = this.id
     const rustMap = makeRustTexture(kind)
@@ -550,7 +599,7 @@ export class Boss {
       metalness: 0.7,
       roughness: 0.4,
     })
-    const dark = new THREE.MeshStandardMaterial({ color: kind === 'crusher' ? 0x5a534c : 0x3a443c, metalness: 0.62, roughness: 0.42 })
+    const dark = new THREE.MeshStandardMaterial({ color: kind === 'crusher' ? 0x5a534c : 0x2a332c, metalness: 0.62, roughness: 0.42 })
     const hazard = new THREE.MeshStandardMaterial({
       color: kind === 'crusher' ? 0xc9a227 : 0xd6e86a,
       metalness: 0.4,
@@ -583,227 +632,360 @@ export class Boss {
       metalness: 0.2,
       roughness: 0.25,
     })
+    const heat = new THREE.MeshStandardMaterial({
+      color: 0xff7a28,
+      emissive: 0xff4a10,
+      emissiveIntensity: 2.6,
+      metalness: 0.2,
+      roughness: 0.3,
+    })
 
-    const bulk = kind === 'crusher' ? 1.18 : 0.92
-    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(2.4 * bulk, 0.78, 1.55 * bulk), dark)
-    pelvis.position.y = 2.5
+    if (kind === 'crusher') this.buildCrusher(rust, armor, dark, hazard, crackMat, coreMat, glow, heat)
+    else this.buildReaper(rust, armor, dark, hazard, crackMat, coreMat, glow)
+    this.root.add(this.torso)
+  }
+
+  private buildCrusher(
+    rust: THREE.Material,
+    armor: THREE.Material,
+    dark: THREE.Material,
+    hazard: THREE.Material,
+    crackMat: THREE.Material,
+    coreMat: THREE.Material,
+    glow: THREE.Material,
+    heat: THREE.Material,
+  ): void {
+    const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.55, 0.85, 10), dark)
+    pelvis.position.y = 2.45
     pelvis.castShadow = true
     this.root.add(pelvis)
-    this.addPlate(this.root, armor, 2.7 * bulk, 0.28, 1.7 * bulk, 0, 2.82, 0.05)
+    this.addPlate(this.root, armor, 3.1, 0.32, 1.9, 0, 2.85, 0.08, 0.12, 0, 0)
+    this.addPlate(this.root, armor, 2.4, 0.55, 0.28, 0, 2.35, 1.15, -0.2, 0, 0)
+    this.addBolt(this.root, dark, -0.7, 2.35, 1.28)
+    this.addBolt(this.root, dark, 0.7, 2.35, 1.28)
 
-    this.leftLeg = this.makeLeg(rust, armor, dark, kind === 'crusher' ? -0.82 : -0.62, kind === 'crusher')
-    this.rightLeg = this.makeLeg(rust, armor, dark, kind === 'crusher' ? 0.82 : 0.62, kind === 'crusher')
+    this.leftLeg = this.makeLeg(rust, armor, dark, -0.95, true)
+    this.rightLeg = this.makeLeg(rust, armor, dark, 0.95, true)
     this.root.add(this.leftLeg, this.rightLeg)
 
-    this.torso.position.y = 3.6
-    const chestW = kind === 'crusher' ? 3.35 : 2.35
-    const chestH = kind === 'crusher' ? 2.45 : 2.55
-    const chestD = kind === 'crusher' ? 2.05 : 1.35
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(chestW, chestH, chestD), rust)
+    this.torso.position.y = 3.55
+    this.torso.rotation.x = 0.16
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.85, 2.35, 10), rust)
+    chest.scale.set(1.15, 1, 0.82)
     chest.castShadow = true
     this.torso.add(chest)
 
-    if (kind === 'crusher') {
-      this.addPlate(this.torso, armor, 3.55, 0.55, 2.2, 0, 0.95, 0.08)
-      this.addPlate(this.torso, armor, 1.35, 1.7, 0.28, -1.15, 0.05, 1.05, 0.08, 0.18, 0)
-      this.addPlate(this.torso, armor, 1.35, 1.7, 0.28, 1.15, 0.05, 1.05, 0.08, -0.18, 0)
-      this.addPlate(this.torso, armor, 3.1, 0.42, 0.32, 0, -0.85, 1.08)
-      this.addPlate(this.torso, dark, 3.6, 0.7, 0.55, 0, 0.15, -1.15)
-      this.addPlate(this.torso, armor, 1.45, 1.35, 0.95, -2.05, 0.95, 0, 0, 0, 0.28)
-      this.addPlate(this.torso, armor, 1.45, 1.35, 0.95, 2.05, 0.95, 0, 0, 0, -0.28)
-      this.addPlate(this.torso, armor, 3.8, 0.7, 2.35, 0, 0.35, 0.12)
-    } else {
-      this.addPlate(this.torso, armor, 2.15, 0.38, 1.45, 0, 1.05, 0.04)
-      this.addPlate(this.torso, hazard, 0.28, 2.1, 1.4, -1.15, 0, 0.02)
-      this.addPlate(this.torso, hazard, 0.28, 2.1, 1.4, 1.15, 0, 0.02)
-      this.addPlate(this.torso, armor, 1.7, 1.5, 0.22, 0, -0.15, 0.78)
-      this.addPlate(this.torso, dark, 0.9, 2.2, 0.7, 0, 0.1, -0.85)
+    const guard = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.95, 0.7, 10, 1, false, -0.9, 1.8), armor)
+    guard.rotation.x = Math.PI / 2
+    guard.position.set(0, 0.35, 0.55)
+    guard.castShadow = true
+    this.torso.add(guard)
+    this.addPlate(this.torso, armor, 2.8, 0.7, 0.28, 0, -0.55, 1.15, -0.18, 0, 0)
+    this.addPlate(this.torso, armor, 2.2, 0.55, 0.24, 0, -1.05, 1.05, -0.28, 0, 0)
+    this.addBolt(this.torso, dark, -0.85, -0.55, 1.3)
+    this.addBolt(this.torso, dark, 0.85, -0.55, 1.3)
+    this.addBolt(this.torso, dark, -0.7, -1.05, 1.18)
+    this.addBolt(this.torso, dark, 0.7, -1.05, 1.18)
+
+    for (const side of [-1, 1]) {
+      const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.5, 8), dark)
+      piston.position.set(side * 0.55, 0.9, -1.15)
+      piston.rotation.x = 0.35
+      this.torso.add(piston)
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.45, 8), armor)
+      sleeve.position.set(side * 0.55, 1.35, -1.0)
+      this.torso.add(sleeve)
     }
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.55, 8), dark)
+    neck.position.set(0, 1.35, 0.05)
+    this.torso.add(neck)
 
-    this.addCrack(this.torso, crackMat, chestW * 0.72, chestH * 0.7, 0, 0.05, chestD * 0.51)
-    this.addCrack(this.torso, crackMat, chestD * 0.7, chestH * 0.55, chestW * 0.51, 0.1, 0)
-    const crackSide = this.torso.children[this.torso.children.length - 1]
-    crackSide.rotation.y = Math.PI / 2
-
-    const coreR = kind === 'crusher' ? 0.58 : 0.5
-    this.core = new THREE.Mesh(new THREE.SphereGeometry(coreR, 18, 14), coreMat)
-    this.core.position.set(0, 0.12, chestD * 0.52)
+    this.addCrack(this.torso, crackMat, 2.2, 1.6, 0, 0.05, 1.2)
+    this.core = new THREE.Mesh(new THREE.SphereGeometry(0.58, 18, 14), coreMat)
+    this.core.position.set(0, 0.12, 1.22)
     this.torso.add(this.core)
-    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(coreR + 0.16, 0.06, 8, 20), glow)
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.06, 8, 20), glow)
     coreRing.position.copy(this.core.position)
     this.torso.add(coreRing)
-    const coreCage = new THREE.Mesh(new THREE.TorusGeometry(coreR + 0.28, 0.045, 8, 18), dark)
+    const coreCage = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.045, 8, 18), dark)
     coreCage.position.copy(this.core.position)
     coreCage.rotation.x = 0.4
     this.torso.add(coreCage)
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.16, 0.18), hazard)
+    trim.position.set(0, 0.95, 1.2)
+    this.torso.add(trim)
 
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(kind === 'crusher' ? 1.9 : 1.4, 0.18, 0.2), hazard)
-    plate.position.set(0, 0.95, chestD * 0.52)
-    this.torso.add(plate)
-
-    this.head.position.set(0, kind === 'crusher' ? 1.62 : 1.78, 0.12)
-    if (kind === 'crusher') {
-      const skull = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.95, 1.15), dark)
-      skull.castShadow = true
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.22, 0.4), armor)
-      brow.position.set(0, 0.38, 0.4)
-      const jaw = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.28, 0.7), rust)
-      jaw.position.set(0, -0.48, 0.2)
-      this.head.add(skull, brow, jaw)
-    } else {
-      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.72, 1.15, 6), armor)
-      hood.position.y = 0.35
-      hood.castShadow = true
-      const skull = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.7, 0.9), dark)
-      skull.castShadow = true
-      this.head.add(hood, skull)
-    }
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(kind === 'crusher' ? 0.85 : 0.62, 0.12, 0.12), new THREE.MeshStandardMaterial({
-      color: 0xffeeaa,
-      emissive: kind === 'crusher' ? 0xff6622 : 0x66ffaa,
-      emissiveIntensity: 2.5,
+    this.head.position.set(0, 1.7, 0.18)
+    const skull = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 0.95, 8), dark)
+    skull.castShadow = true
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.22, 0.42), armor)
+    brow.position.set(0, 0.32, 0.38)
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.28, 0.7), rust)
+    jaw.position.set(0, -0.42, 0.18)
+    this.head.add(skull, brow, jaw)
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.12), new THREE.MeshStandardMaterial({
+      color: 0xffeeaa, emissive: 0xff6622, emissiveIntensity: 2.5,
     }))
-    eye.position.set(0, 0.05, kind === 'crusher' ? 0.58 : 0.48)
+    eye.position.set(0, 0.05, 0.62)
     this.head.add(eye)
     this.torso.add(this.head)
 
-    this.leftArm = this.makeArm(rust, armor, dark, kind === 'crusher' ? -2.05 : -1.55, false, kind)
-    this.rightArm = this.makeArm(rust, armor, dark, kind === 'crusher' ? 2.05 : 1.55, true, kind)
+    this.leftArm = this.makeArm(rust, armor, dark, hazard, heat, -2.2, false, 'crusher')
+    this.rightArm = this.makeArm(rust, armor, dark, hazard, heat, 2.2, true, 'crusher')
     this.torso.add(this.leftArm, this.rightArm)
 
-    this.pod.position.set(kind === 'reaper' ? -1.15 : 1.45, 1.15, -0.2)
-    const podBody = new THREE.Mesh(new THREE.BoxGeometry(kind === 'reaper' ? 0.7 : 1.05, 0.7, 1.3), dark)
+    this.pod.position.set(1.55, 1.05, -0.15)
+    const podBody = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 1.15, 8), dark)
+    podBody.rotation.z = Math.PI / 2
     const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.8, 8), rust)
     tube.rotation.x = Math.PI / 2
     tube.position.z = 0.8
     this.pod.add(podBody, tube)
     this.torso.add(this.pod)
 
-    if (kind === 'reaper') {
-      const pack = new THREE.Group()
-      pack.position.set(0, 0.35, -1.05)
-      const packBody = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.5, 0.7), armor)
-      pack.add(packBody)
-      for (const side of [-1, 1]) {
-        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 1.7, 10), dark)
-        tank.position.set(side * 0.62, 0.15, -0.22)
-        const nozzle = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.22, 0.4, 0.78, 10),
-          new THREE.MeshStandardMaterial({
-            color: 0x223322,
-            emissive: 0x44ff77,
-            emissiveIntensity: 1.6,
-            metalness: 0.5,
-            roughness: 0.35,
-          }),
-        )
-        nozzle.position.set(side * 0.55, -0.85, -0.15)
-        pack.add(tank, nozzle)
-        this.thrusters.push(nozzle)
-      }
-      const rad = new THREE.PointLight(0x66ff88, 4.2, 14)
-      rad.position.set(0, 0, -0.6)
-      pack.add(rad)
-      this.torso.add(pack)
-    } else {
-      for (const side of [-1, 1]) {
-        const thruster = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.2, 0.3, 0.48, 8),
-          new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xff6622, emissiveIntensity: 0.8, metalness: 0.6, roughness: 0.4 }),
-        )
-        thruster.position.set(side * 1.05, -0.95, -0.85)
-        thruster.rotation.x = Math.PI / 2
-        this.torso.add(thruster)
-        this.thrusters.push(thruster)
-      }
+    for (const side of [-1, 1]) {
+      const thruster = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.32, 0.55, 8),
+        new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xff6622, emissiveIntensity: 0.8, metalness: 0.6, roughness: 0.4 }),
+      )
+      thruster.position.set(side * 1.15, -0.85, -1.05)
+      thruster.rotation.x = Math.PI / 2
+      this.torso.add(thruster)
+      this.thrusters.push(thruster)
+    }
+  }
+
+  private buildReaper(
+    rust: THREE.Material,
+    armor: THREE.Material,
+    dark: THREE.Material,
+    hazard: THREE.Material,
+    crackMat: THREE.Material,
+    coreMat: THREE.Material,
+    glow: THREE.Material,
+  ): void {
+    const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.9, 0.7, 8), dark)
+    pelvis.position.y = 2.5
+    pelvis.castShadow = true
+    this.root.add(pelvis)
+    this.addPlate(this.root, armor, 1.7, 0.22, 1.15, 0, 2.82, 0.04, 0.2, 0, 0)
+
+    this.leftLeg = this.makeLeg(rust, armor, dark, -0.55, false)
+    this.rightLeg = this.makeLeg(rust, armor, dark, 0.55, false)
+    this.root.add(this.leftLeg, this.rightLeg)
+
+    this.torso.position.y = 3.65
+    this.torso.rotation.x = 0.22
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.05, 2.45, 7), rust)
+    chest.scale.set(1.05, 1, 0.72)
+    chest.castShadow = true
+    this.torso.add(chest)
+    this.addPlate(this.torso, armor, 1.7, 1.6, 0.18, 0, 0.05, 0.72, -0.12, 0, 0)
+    this.addPlate(this.torso, hazard, 0.16, 2.2, 0.9, -0.95, 0.05, 0.05, 0, 0, 0.18)
+    this.addPlate(this.torso, armor, 0.22, 1.8, 1.15, 1.05, 0.15, -0.05, 0, 0, -0.35)
+    const finL = new THREE.Mesh(new THREE.ConeGeometry(0.18, 1.4, 5), armor)
+    finL.position.set(-0.85, 0.9, -0.35)
+    finL.rotation.z = 0.7
+    const finR = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.7, 5), armor)
+    finR.position.set(1.05, 1.05, -0.2)
+    finR.rotation.z = -0.85
+    this.torso.add(finL, finR)
+
+    this.addCrack(this.torso, crackMat, 1.4, 1.7, 0, 0.05, 0.82)
+    this.core = new THREE.Mesh(new THREE.SphereGeometry(0.48, 18, 14), coreMat)
+    this.core.position.set(0, 0.1, 0.88)
+    this.torso.add(this.core)
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.05, 8, 20), glow)
+    coreRing.position.copy(this.core.position)
+    this.torso.add(coreRing)
+
+    for (let i = 0; i < 3; i++) {
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.85 + i * 0.28, 0.035, 8, 28),
+        new THREE.MeshBasicMaterial({ color: 0x66ff99, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+      )
+      halo.position.set(0, 0.15, i === 2 ? -0.9 : 0.2)
+      halo.rotation.x = i === 2 ? 0.2 : Math.PI / 2
+      this.torso.add(halo)
+      this.halos.push(halo)
     }
 
-    this.root.add(this.torso)
+    this.head.position.set(0, 1.82, 0.2)
+    const cowl = new THREE.Mesh(new THREE.ConeGeometry(0.78, 1.35, 6), armor)
+    cowl.position.set(0, 0.28, -0.05)
+    cowl.rotation.x = 0.25
+    cowl.castShadow = true
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.16, 0.18), new THREE.MeshStandardMaterial({
+      color: 0xbaffd0, emissive: 0x44ff88, emissiveIntensity: 2.8,
+    }))
+    visor.position.set(0, 0.02, 0.48)
+    const skull = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.46, 0.7, 7), dark)
+    this.head.add(cowl, visor, skull)
+    this.torso.add(this.head)
+
+    this.leftArm = this.makeArm(rust, armor, dark, hazard, glow, -1.35, false, 'reaper')
+    this.rightArm = this.makeArm(rust, armor, dark, hazard, glow, 1.35, true, 'reaper')
+    this.torso.add(this.leftArm, this.rightArm)
+
+    this.pod.position.set(-1.05, 1.05, -0.15)
+    const podBody = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.9, 8), dark)
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.7, 8), rust)
+    tube.rotation.x = Math.PI / 2
+    tube.position.z = 0.7
+    this.pod.add(podBody, tube)
+    this.torso.add(this.pod)
+
+    const pack = new THREE.Group()
+    pack.position.set(0, 0.4, -1.15)
+    for (const side of [-1, 1]) {
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.85, 10), dark)
+      tank.position.set(side * 0.55, 0.2, -0.1)
+      const nozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.34, 0.7, 10),
+        new THREE.MeshStandardMaterial({ color: 0x223322, emissive: 0x44ff77, emissiveIntensity: 1.8, metalness: 0.5, roughness: 0.35 }),
+      )
+      nozzle.position.set(side * 0.55, -0.95, -0.1)
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.22, 1.15, 8),
+        new THREE.MeshBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }),
+      )
+      flame.position.set(side * 0.55, -1.7, -0.1)
+      flame.rotation.x = Math.PI
+      pack.add(tank, nozzle, flame)
+      this.thrusters.push(nozzle)
+      this.flames.push(flame)
+    }
+    const rad = new THREE.PointLight(0x66ff88, 4.6, 16)
+    rad.position.set(0, 0.1, -0.4)
+    pack.add(rad)
+    this.torso.add(pack)
+    const rim = new THREE.PointLight(0x55ff88, 2.2, 10)
+    rim.position.set(0, 1.2, 1.4)
+    this.torso.add(rim)
   }
 
   private makeLeg(rust: THREE.Material, armor: THREE.Material, dark: THREE.Material, x: number, heavy: boolean): THREE.Group {
     const leg = new THREE.Group()
     leg.position.set(x, 2.4, 0)
-    const tw = heavy ? 0.72 : 0.48
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(tw, 1.3, tw + 0.08), rust)
-    thigh.position.y = -0.65
+    const tw = heavy ? 0.78 : 0.4
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(tw * 0.48, tw * 0.55, 1.25, 8), rust)
+    thigh.position.y = -0.62
     thigh.castShadow = true
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(tw - 0.08, 1.2, tw), dark)
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(tw * 0.4, tw * 0.46, 1.15, 8), dark)
     shin.position.y = -1.7
     shin.castShadow = true
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.22, 0.3, heavy ? 1.25 : 1.05), rust)
-    foot.position.set(0, -2.3, 0.2)
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.18, 0.28, heavy ? 1.35 : 1.15), rust)
+    foot.position.set(0, -2.32, 0.22)
     foot.castShadow = true
-    const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 6), dark)
-    piston.position.set(tw * 0.45, -1.1, 0)
-    const knee = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.12, 0.28, tw + 0.16), armor)
-    knee.position.set(0, -1.2, 0.12)
-    const greave = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.08, 0.7, 0.16), armor)
-    greave.position.set(0, -1.7, tw * 0.55)
-    leg.add(thigh, shin, foot, piston, knee, greave)
+    const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.15, 6), dark)
+    piston.position.set(tw * 0.5, -1.1, 0)
+    const knee = new THREE.Mesh(new THREE.CylinderGeometry(tw * 0.52, tw * 0.52, 0.28, 8), armor)
+    knee.rotation.z = Math.PI / 2
+    knee.position.set(0, -1.2, 0.08)
+    const greave = new THREE.Mesh(new THREE.CylinderGeometry(tw * 0.5, tw * 0.58, 0.7, 8, 1, false, -0.8, 1.6), armor)
+    greave.position.set(0, -1.7, 0.12)
+    const greave2 = new THREE.Mesh(new THREE.CylinderGeometry(tw * 0.46, tw * 0.52, 0.45, 8, 1, false, -0.8, 1.6), armor)
+    greave2.position.set(0, -2.05, 0.14)
+    leg.add(thigh, shin, foot, piston, knee, greave, greave2)
     return leg
   }
 
-  private makeArm(rust: THREE.Material, armor: THREE.Material, dark: THREE.Material, x: number, weaponArm: boolean, kind: 'crusher' | 'reaper'): THREE.Group {
+  private makeArm(
+    rust: THREE.Material,
+    armor: THREE.Material,
+    dark: THREE.Material,
+    hazard: THREE.Material,
+    heat: THREE.Material,
+    x: number,
+    weaponArm: boolean,
+    kind: 'crusher' | 'reaper',
+  ): THREE.Group {
     const arm = new THREE.Group()
     arm.position.set(x, 0.7, 0)
-    const thick = kind === 'crusher' ? 0.7 : 0.46
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(thick, 1.3, thick), rust)
+    const thick = kind === 'crusher' ? 0.78 : 0.38
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(thick * 0.42, thick * 0.5, 1.25, 8), rust)
     upper.position.y = -0.6
     upper.castShadow = true
-    const pauldron = new THREE.Mesh(new THREE.BoxGeometry(thick + 0.45, 0.42, thick + 0.4), armor)
-    pauldron.position.set(kind === 'crusher' ? Math.sign(x) * 0.12 : 0, 0.15, 0)
-    pauldron.castShadow = true
-    const fore = new THREE.Mesh(new THREE.BoxGeometry(thick - 0.08, 1.2, thick - 0.04), dark)
+    const fore = new THREE.Mesh(new THREE.CylinderGeometry(thick * 0.36, thick * 0.42, 1.15, 8), dark)
     fore.position.y = -1.7
     fore.castShadow = true
-    const bracer = new THREE.Mesh(new THREE.BoxGeometry(thick + 0.08, 0.55, thick + 0.1), armor)
-    bracer.position.y = -1.55
-    arm.add(upper, pauldron, fore, bracer)
+    arm.add(upper, fore)
+
+    if (kind === 'crusher') {
+      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), armor)
+      pauldron.position.set(Math.sign(x) * 0.15, 0.25, 0)
+      pauldron.rotation.z = Math.sign(x) * 0.4
+      pauldron.castShadow = true
+      const flange = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.08, 6, 12, Math.PI), hazard)
+      flange.position.copy(pauldron.position)
+      flange.rotation.x = Math.PI / 2
+      arm.add(pauldron, flange)
+      this.addBolt(arm, dark, Math.sign(x) * 0.55, 0.35, 0.35)
+      this.addBolt(arm, dark, Math.sign(x) * 0.35, 0.15, 0.55)
+    } else {
+      const fin = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.9, 5), armor)
+      fin.position.set(Math.sign(x) * 0.2, 0.15, -0.1)
+      fin.rotation.z = Math.sign(x) * 0.9
+      arm.add(fin)
+    }
+
     if (weaponArm && kind === 'crusher') {
-      this.hammer.position.set(0, -2.55, 0.2)
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.9, 8), dark)
-      const head = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.2, 1.28), rust)
-      head.position.y = -1.05
+      this.hammer.position.set(0, -2.05, 0.28)
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.55, 8), dark)
+      const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), armor)
+      pommel.position.y = 0.78
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.28, 8), armor)
+      collar.position.y = -0.62
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.15, 8), rust)
+      head.rotation.z = Math.PI / 2
+      head.position.y = -0.92
       head.castShadow = true
-      const band = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.22, 1.38), armor)
-      band.position.y = -1.05
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.45, 6), dark)
-      spike.position.set(0, -0.95, 0.7)
-      spike.rotation.x = Math.PI / 2
-      this.hammer.add(handle, head, band, spike)
+      const faceL = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.58, 0.28, 8), armor)
+      faceL.rotation.z = Math.PI / 2
+      faceL.position.set(-1.15, -0.92, 0)
+      const faceR = faceL.clone()
+      faceR.position.x = 1.15
+      const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.7, 0.12), armor)
+      sidePlate.position.set(0, -0.92, 0.62)
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.12), heat)
+      vent.position.set(0, -0.92, 0.7)
+      this.addBolt(this.hammer, dark, -0.45, -0.92, 0.7)
+      this.addBolt(this.hammer, dark, 0.45, -0.92, 0.7)
+      this.hammer.add(handle, pommel, collar, head, faceL, faceR, sidePlate, vent)
       arm.add(this.hammer)
     } else if (weaponArm && kind === 'reaper') {
-      this.hammer.position.set(0, -2.35, 0.15)
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.6, 8), dark)
-      shaft.position.y = 0.2
+      this.hammer.position.set(0, -2.25, 0.1)
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.8, 8), dark)
+      shaft.position.y = 0.15
+      const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.6, 6), armor)
+      spine.position.set(0.15, -1.05, 0.05)
+      spine.rotation.z = 0.5
       const blade = new THREE.Mesh(
-        new THREE.TorusGeometry(1.55, 0.12, 8, 22, Math.PI * 1.25),
+        this.makeCrescentGeometry(),
         new THREE.MeshStandardMaterial({
           color: 0x9dffb0,
           emissive: 0x44ff77,
-          emissiveIntensity: 2.2,
+          emissiveIntensity: 2.4,
           metalness: 0.35,
           roughness: 0.28,
         }),
       )
-      blade.position.set(0.15, -1.15, 0.1)
-      blade.rotation.set(0.2, 0.4, Math.PI / 2)
-      const edge = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.04, 6, 22, Math.PI * 1.25), new THREE.MeshBasicMaterial({ color: 0xd8ffe4 }))
+      blade.position.set(0.05, -1.35, 0.05)
+      blade.rotation.set(0.15, 0.2, Math.PI / 2)
+      const edge = new THREE.Mesh(
+        this.makeCrescentGeometry(),
+        new THREE.MeshBasicMaterial({ color: 0xd8ffe4, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+      )
       edge.position.copy(blade.position)
       edge.rotation.copy(blade.rotation)
-      this.hammer.add(shaft, blade, edge)
+      edge.scale.setScalar(1.03)
+      this.hammer.add(shaft, spine, blade, edge)
       arm.add(this.hammer)
     } else {
-      const claw = new THREE.Mesh(new THREE.BoxGeometry(kind === 'crusher' ? 0.62 : 0.4, 0.38, 0.9), rust)
-      claw.position.set(0, -2.4, 0.25)
+      const claw = new THREE.Mesh(new THREE.ConeGeometry(kind === 'crusher' ? 0.28 : 0.16, kind === 'crusher' ? 0.7 : 0.85, 6), rust)
+      claw.position.set(0, -2.45, 0.2)
+      claw.rotation.x = Math.PI
       arm.add(claw)
-      if (kind === 'reaper') {
-        const hook = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.55, 6), armor)
-        hook.position.set(0, -2.55, 0.7)
-        hook.rotation.x = Math.PI / 2
-        arm.add(hook)
-      }
     }
     return arm
   }

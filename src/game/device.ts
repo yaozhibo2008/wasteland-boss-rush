@@ -25,6 +25,36 @@ export function shadowMapSize(tier: QualityTier = initialQualityTier()): number 
   return tier === 'fast' ? 512 : 2048
 }
 
+export interface ParticleBudget {
+  sparkBurst: number
+  impactSparks: number
+  explosionDebris: number
+  maxTimed: number
+  afterimages: number
+  thrusterFlames: boolean
+}
+
+export function particleBudget(tier: QualityTier = initialQualityTier()): ParticleBudget {
+  if (tier === 'fast') {
+    return {
+      sparkBurst: 6,
+      impactSparks: 5,
+      explosionDebris: 4,
+      maxTimed: 72,
+      afterimages: 1,
+      thrusterFlames: true,
+    }
+  }
+  return {
+    sparkBurst: 16,
+    impactSparks: 14,
+    explosionDebris: 10,
+    maxTimed: 220,
+    afterimages: 3,
+    thrusterFlames: true,
+  }
+}
+
 export function wantsDebugApi(): boolean {
   try {
     return new URLSearchParams(window.location.search).get('debug') === '1'

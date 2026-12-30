@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { initialQualityTier, particleBudget, type ParticleBudget, type QualityTier } from './device'
 import { rand } from './math'
 
 interface Timed {
@@ -42,9 +43,22 @@ export class VfxWorld {
     depthWrite: false,
   })
   private sparkGeo = new THREE.SphereGeometry(0.06, 6, 6)
+  private budget: ParticleBudget = particleBudget()
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group)
+  }
+
+  setQuality(tier: QualityTier = initialQualityTier()): void {
+    this.budget = particleBudget(tier)
+  }
+
+  getBudget(): ParticleBudget {
+    return this.budget
+  }
+
+  private canSpawn(extra = 1): boolean {
+    return this.timed.length + extra <= this.budget.maxTimed
   }
 
   slashArc(origin: THREE.Vector3, yaw: number, radius: number, color = 0x7af0ff): void {
@@ -69,7 +83,8 @@ export class VfxWorld {
   }
 
   sparks(pos: THREE.Vector3, color = 0xffc078, count = 10): void {
-    for (let i = 0; i < count; i++) {
+    const n = Math.min(count, this.budget.sparkBurst, Math.max(0, this.budget.maxTimed - this.timed.length))
+    for (let i = 0; i < n; i++) {
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 })
       const mesh = new THREE.Mesh(this.sparkGeo, mat)
       mesh.position.copy(pos)
@@ -83,6 +98,48 @@ export class VfxWorld {
           vel.y -= 12 * dt
           mesh.position.addScaledVector(vel, dt)
           mat.opacity = Math.max(0, mat.opacity - dt * 2.6)
+        },
+      })
+    }
+  }
+
+  impactBurst(pos: THREE.Vector3, color: number, heavy = false): void {
+    this.sparks(pos, color, heavy ? this.budget.impactSparks + 4 : this.budget.impactSparks)
+    if (!this.canSpawn(2)) return
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, heavy ? 0.42 : 0.3, 20),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+    )
+    ring.position.copy(pos)
+    ring.rotation.x = -Math.PI / 2
+    this.group.add(ring)
+    this.timed.push({
+      object: ring,
+      life: 0.22,
+      max: 0.22,
+      update: (t) => {
+        ring.scale.setScalar(1 + t * (heavy ? 3.4 : 2.2))
+        ;(ring.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t)
+      },
+    })
+    const chips = this.budget.explosionDebris > 6 ? 4 : 2
+    for (let i = 0; i < chips && this.canSpawn(); i++) {
+      const chip = new THREE.Mesh(
+        new THREE.TetrahedronGeometry(rand(0.05, 0.11)),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }),
+      )
+      chip.position.copy(pos)
+      const vel = new THREE.Vector3(rand(-1, 1), rand(0.6, 1.8), rand(-1, 1)).multiplyScalar(rand(2.4, 5.2))
+      this.group.add(chip)
+      this.timed.push({
+        object: chip,
+        life: 0.32,
+        max: 0.32,
+        update: (_t, dt) => {
+          vel.y -= 14 * dt
+          chip.position.addScaledVector(vel, dt)
+          chip.rotation.x += dt * 10
+          ;(chip.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 - _t)
         },
       })
     }
@@ -123,9 +180,9 @@ export class VfxWorld {
       },
     })
 
-    this.sparks(pos.clone().setY(pos.y + 0.8), 0xffb060, 16)
+    this.sparks(pos.clone().setY(pos.y + 0.8), 0xffb060, this.budget.sparkBurst)
 
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < this.budget.explosionDebris; i++) {
       const debris = new THREE.Mesh(
         new THREE.BoxGeometry(rand(0.12, 0.28), rand(0.08, 0.18), rand(0.12, 0.3)),
         new THREE.MeshStandardMaterial({ color: 0x3a2a22, metalness: 0.6, roughness: 0.5 }),
@@ -155,6 +212,12 @@ export class VfxWorld {
   }
 
   afterimage(source: THREE.Object3D, color = 0x6fe7ff): void {
+    const ghosts = this.budget.afterimages
+    for (let g = 0; g < ghosts; g++) this.spawnAfterimage(source, color, g * 0.045)
+  }
+
+  private spawnAfterimage(source: THREE.Object3D, color: number, delay: number): void {
+    if (!this.canSpawn()) return
     const clone = source.clone(true)
     clone.traverse((obj) => {
       const mesh = obj as THREE.Mesh
@@ -170,17 +233,18 @@ export class VfxWorld {
     })
     clone.position.copy(source.getWorldPosition(new THREE.Vector3()))
     clone.quaternion.copy(source.getWorldQuaternion(new THREE.Quaternion()))
+    clone.position.y += delay * 0.4
     this.group.add(clone)
     this.timed.push({
       object: clone,
-      life: 0.28,
-      max: 0.28,
+      life: 0.28 + delay,
+      max: 0.28 + delay,
       update: (t) => {
         clone.traverse((obj) => {
           const mesh = obj as THREE.Mesh
           if (!mesh.isMesh) return
           const mat = mesh.material as THREE.MeshBasicMaterial
-          mat.opacity = 0.38 * (1 - t)
+          mat.opacity = 0.42 * (1 - t)
         })
       },
     })

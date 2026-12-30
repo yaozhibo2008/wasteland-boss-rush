@@ -53,6 +53,8 @@ export class Game {
   private arena: ArenaWorld | null = null
   private player: Player | null = null
   private boss: Boss | null = null
+  private showcaseBoss: Boss | null = null
+  private showcase = false
   private mode: Mode = 'loading'
   private startMode: StartMode = 'rush'
   private currentBoss: BossId = 'crusher'
@@ -94,6 +96,7 @@ export class Game {
     this.cam = new ArenaCamera(window.innerWidth / window.innerHeight)
     this.setupBloom()
     this.vfx = new VfxWorld(this.scene)
+    this.vfx.setQuality(this.quality)
     this.input = new Input(canvas)
     this.bindUi()
     window.addEventListener('resize', this.onResize)
@@ -134,6 +137,7 @@ export class Game {
       this.show('title-screen')
       this.hide('loading')
       this.mode = 'title'
+      this.maybeEnterShowcase()
       this.exposeDebug()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -177,15 +181,31 @@ export class Game {
     if (this.mode === 'playing' && this.player && this.boss) {
       this.updateFight(dt, raw)
     } else if (this.mode === 'title' && this.player && this.boss) {
-      this.player.root.rotation.y = Math.sin(this.time * 0.4) * 0.25 + Math.PI
-      this.boss.root.rotation.y = Math.sin(this.time * 0.25) * 0.2
+      if (this.showcase && this.showcaseBoss) {
+        this.player.root.visible = false
+        this.boss.root.position.set(-4.2, 0, 0)
+        this.showcaseBoss.root.position.set(4.2, 0, 0)
+        this.boss.root.rotation.y = 0.35
+        this.showcaseBoss.root.rotation.y = -0.35
+        this.boss.update(raw, 0, 8, 0)
+        this.showcaseBoss.update(raw, 0, 8, 0)
+      } else {
+        this.player.root.visible = true
+        this.player.root.rotation.y = Math.sin(this.time * 0.4) * 0.25 + Math.PI
+        this.boss.root.rotation.y = Math.sin(this.time * 0.25) * 0.2
+      }
     }
 
     if (this.input.dragging) this.cam.orbit(this.input.mouseDX, this.input.mouseDY)
 
     const playerPos = this.player?.position ?? new THREE.Vector3(0, 0, 16)
     const bossPos = this.boss?.position ?? new THREE.Vector3(0, 0, -8)
-    this.cam.update(raw, playerPos, bossPos, this.mode === 'title' || this.mode === 'loading', this.time)
+    if (this.showcase) {
+      this.cam.camera.position.set(0, 5.4, 13.5)
+      this.cam.camera.lookAt(0, 3.2, 0)
+    } else {
+      this.cam.update(raw, playerPos, bossPos, this.mode === 'title' || this.mode === 'loading', this.time)
+    }
     this.vfx.update(this.mode === 'playing' ? Math.max(dt, raw * 0.15) : raw)
     this.hud.update(raw)
     if (draw) {
@@ -240,6 +260,7 @@ export class Game {
   private onSlash(combo: number, origin: THREE.Vector3, yaw: number): void {
     this.audio.slash(combo === 3)
     this.vfx.slashArc(origin, yaw, combo === 3 ? 3.4 : 2.8, combo === 3 ? 0xffd27a : 0x7af0ff)
+    if (combo === 3) this.vfx.impactBurst(origin.clone().setY(1.2), 0xffd27a, true)
   }
 
   private onShoot(origin: THREE.Vector3, dir: THREE.Vector3): void {
@@ -249,7 +270,10 @@ export class Game {
 
   private onDash(): void {
     this.audio.dash()
-    if (this.player) this.vfx.afterimage(this.player.visual)
+    if (this.player) {
+      this.vfx.afterimage(this.player.visual, 0x6fe7ff)
+      this.vfx.afterimage(this.player.visual, 0xffc46a)
+    }
   }
 
   private onUltimate(): void {
@@ -310,7 +334,7 @@ export class Game {
         if (player.takeDamage(hit.damage, hit.x, hit.z)) {
           this.damageTaken += hit.damage
           this.audio.hurt()
-          this.cam.addShake(0.5)
+          this.cam.addShake(0.32)
           this.hud.spawnDamage(`-${Math.round(hit.damage)}`, player.position.clone().setY(2.1), this.cam.camera, 'hurt')
           this.combo = 0
         }
@@ -327,22 +351,27 @@ export class Game {
     const dmg = 16
     this.applyBossDamage(boss, player, dmg, player.position.x, player.position.z, true, 0)
     this.vfx.slashArc(player.position, player.yaw + this.ultimateHits * 0.4, 4.2, 0xffe08a)
-    this.vfx.sparks(boss.position.clone().setY(3.4), 0xffe08a, 8)
+    this.vfx.impactBurst(boss.position.clone().setY(3.4), 0xffe08a, true)
     this.audio.slash(true)
-    this.cam.addShake(0.28)
+    this.cam.addShake(0.22)
+    this.hitstop = Math.max(this.hitstop, 0.08)
     this.hitPropsNear(boss.position.x, boss.position.z, 6, 20, player)
   }
 
   private triggerPerfect(): void {
     this.perfectDodges += 1
-    this.bulletTime = 1.15
+    this.bulletTime = 1.25
     this.player?.addEnergy(18)
     this.audio.perfect()
-    this.hud.flashScreen(0.45)
+    this.hud.flashScreen(0.55)
     this.hud.showCallout('极限闪避！')
     this.hud.setBulletTime(true)
-    if (this.player) this.vfx.afterimage(this.player.visual, 0x9af7ff)
-    this.cam.addShake(0.2)
+    if (this.player) {
+      this.vfx.afterimage(this.player.visual, 0x9af7ff)
+      this.vfx.afterimage(this.player.visual, 0xffc46a)
+      this.vfx.auraBurst(this.player.position, 0x9af7ff)
+    }
+    this.cam.addShake(0.14)
   }
 
   private registerCombo(): void {
@@ -550,7 +579,7 @@ export class Game {
     }
     const composer = new EffectComposer(this.renderer)
     composer.addPass(new RenderPass(this.scene, this.cam.camera))
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.12, 0.35, 0.9)
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.1, 0.28, 0.92)
     composer.addPass(this.bloom)
     composer.addPass(new OutputPass())
     this.composer = composer
@@ -566,7 +595,20 @@ export class Game {
       this.arena.sun.shadow.map = null
     }
     this.setupBloom()
+    this.vfx.setQuality(tier)
     this.onResize()
+  }
+
+  private maybeEnterShowcase(): void {
+    if (!wantsDebugApi()) return
+    if (new URLSearchParams(window.location.search).get('showcase') !== '1') return
+    if (!this.assets || !this.boss) return
+    this.showcase = true
+    this.hide('title-screen')
+    this.hide('hud')
+    this.showcaseBoss = new Boss('reaper', this.vfx, this.assets.metal)
+    this.scene.add(this.showcaseBoss.root)
+    this.player && (this.player.root.visible = false)
   }
 
   private watchFrameTime(dt: number): void {
@@ -623,14 +665,15 @@ export class Game {
       this.vfx.sparks(boss.coreWorldPosition().clone(), 0xfff1a0, 16)
       this.hud.spawnDamage(`弱点 ${dealt}`, boss.coreWorldPosition().clone().setY(boss.coreWorldPosition().y + 0.6), this.cam.camera, 'core')
       this.hud.showCallout('核心命中', 0.55)
-      this.cam.addShake(heavy ? 0.55 : 0.34)
-      this.hitstop = heavy ? 0.09 : 0.06
+      this.vfx.impactBurst(boss.coreWorldPosition().clone(), 0xfff1a0, true)
+      this.cam.addShake(heavy ? 0.34 : 0.24)
+      this.hitstop = heavy ? 0.12 : 0.09
     } else {
       this.audio.hit(!point)
-      this.vfx.sparks((point ?? boss.position.clone().setY(3.2)).clone(), point ? 0x9af0ff : 0xffd0a0, point ? 8 : 12)
+      this.vfx.impactBurst((point ?? boss.position.clone().setY(3.2)).clone(), point ? 0x9af0ff : 0xffd0a0, heavy)
       this.hud.spawnDamage(String(dealt), (point ?? boss.position.clone().setY(5.2)).clone(), this.cam.camera, heavy ? 'crit' : 'normal')
-      this.cam.addShake(heavy ? 0.45 : 0.22)
-      this.hitstop = heavy ? 0.07 : 0.04
+      this.cam.addShake(heavy ? 0.3 : 0.16)
+      this.hitstop = heavy ? 0.1 : 0.055
     }
   }
 
