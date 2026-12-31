@@ -66,12 +66,18 @@ export class Player {
   private trail: THREE.Mesh
   private trailLife = 0
 
-  constructor(model: THREE.Object3D, events: PlayerEvents) {
+  constructor(model: THREE.Object3D, events: PlayerEvents, simpleAnim = false) {
     this.model = model
     this.events = events
     this.visual.add(model)
     this.root.add(this.visual)
-    this.rig = rigPlayerModel(model)
+    this.rig = simpleAnim ? null : rigPlayerModel(model)
+    if (simpleAnim) {
+      model.traverse((obj) => {
+        const mesh = obj as THREE.Mesh
+        if (mesh.isMesh) mesh.castShadow = false
+      })
+    }
     this.buildWeapon()
     if (this.rig) {
       this.weapon.position.set(0.02, -0.3, 0.05)
@@ -281,8 +287,8 @@ export class Player {
     const speed = this.attackTimer > 0 ? 3.2 : 8.4
     const sin = Math.sin(camYaw)
     const cos = Math.cos(camYaw)
-    const worldX = axis.x * cos + axis.z * sin
-    const worldZ = axis.x * sin - axis.z * cos
+    const worldX = axis.x * cos - axis.z * sin
+    const worldZ = -axis.x * sin - axis.z * cos
     const moving = Math.hypot(worldX, worldZ) > 0.05
     if (moving && this.attackTimer <= 0) {
       this.position.x += worldX * speed * dt
@@ -319,8 +325,8 @@ export class Player {
     this.invuln = Math.max(this.invuln, 0.24)
     const sin = Math.sin(camYaw)
     const cos = Math.cos(camYaw)
-    let x = axis.x * cos + axis.z * sin
-    let z = axis.x * sin - axis.z * cos
+    let x = axis.x * cos - axis.z * sin
+    let z = -axis.x * sin - axis.z * cos
     if (Math.hypot(x, z) < 0.1) {
       x = this.position.x - lockX
       z = this.position.z - lockZ
@@ -426,7 +432,7 @@ export class Player {
     this.runBlend = damp(this.runBlend, moving ? 1 : 0, moving ? 10 : 7, dt)
 
     const localX = moveX * Math.cos(-this.yaw) - moveZ * Math.sin(-this.yaw)
-    this.leanBank = damp(this.leanBank, clamp(localX * 0.18, -0.28, 0.28), 8, dt)
+    this.leanBank = damp(this.leanBank, clamp(localX * 0.06, -0.08, 0.08), 8, dt)
 
     const breath = Math.sin(t * 2.1)
     const stride = this.stride
@@ -457,7 +463,7 @@ export class Player {
     if (this.runBlend > 0.01) {
       const run = this.runBlend
       hipsY += Math.abs(Math.sin(stride)) * 0.045 * run
-      hipsZ = this.leanBank * 0.4
+      hipsZ = this.leanBank * 0.08
       spineX = 0.18 * run
       chestY = swingL * 0.12 * run
       lArmX = swingR * 0.85 * run
@@ -466,11 +472,11 @@ export class Player {
       rArmZ = -0.1
       lForeX = -0.55 - Math.max(0, swingR) * 0.25
       rForeX = -0.7 - Math.max(0, swingL) * 0.2
-      lThighX = swingL * 0.85 * run
-      rThighX = swingR * 0.85 * run
-      lShinX = Math.max(0.08, -swingL) * 0.95 * run
-      rShinX = Math.max(0.08, -swingR) * 0.95 * run
-      visualPitch = 0.12 * run
+      lThighX = swingL * 0.42 * run
+      rThighX = swingR * 0.42 * run
+      lShinX = Math.max(0.04, -swingL) * 0.38 * run
+      rShinX = Math.max(0.04, -swingR) * 0.38 * run
+      visualPitch = 0.03 * run
       weaponTwist = swingL * 0.2
     }
 
@@ -594,7 +600,15 @@ export class Player {
     this.visual.scale.y = damp(this.visual.scale.y, targetY, 14, dt)
     this.visual.rotation.x = damp(this.visual.rotation.x, visualPitch, 12, dt)
     this.visual.rotation.z = damp(this.visual.rotation.z, visualRoll, 10, dt)
-    this.visual.position.y = damp(this.visual.position.y, hipsY, 12, dt)
+    const groundedY = this.alive && this.grounded && this.action !== 'dash' ? 0 : hipsY
+    this.visual.position.y = damp(this.visual.position.y, groundedY, 12, dt)
+    if (!this.rig) {
+      const swing = this.action === 'attack' ? Math.sin((1 - this.attackTimer * 3) * Math.PI) : 0
+      this.weapon.rotation.z = -0.35 - swing * 1.2
+      this.weapon.rotation.x = swing * 0.7
+      this.weapon.position.set(0.42, 1.02, 0.18 + swing * 0.3)
+      if (this.action === 'move') this.visual.rotation.x = damp(this.visual.rotation.x, 0.16, 10, dt)
+    }
 
     if (this.rig) {
       const b = this.rig.bones

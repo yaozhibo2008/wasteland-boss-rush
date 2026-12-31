@@ -17,7 +17,7 @@ export function initialQualityTier(): QualityTier {
 }
 
 export function pixelRatioCap(tier: QualityTier = initialQualityTier()): number {
-  if (tier === 'fast') return Math.min(window.devicePixelRatio || 1, 1.25)
+  if (tier === 'fast') return Math.min(window.devicePixelRatio || 1, 1)
   return Math.min(window.devicePixelRatio || 1, 1.75)
 }
 

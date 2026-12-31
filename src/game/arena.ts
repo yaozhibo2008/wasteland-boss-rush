@@ -178,7 +178,7 @@ function placeProp(
   })
 }
 
-function scatterProps(group: THREE.Group, assets: LoadedAssets): ArenaProp[] {
+function scatterProps(group: THREE.Group, assets: LoadedAssets, fast = false): ArenaProp[] {
   const props: ArenaProp[] = []
   const spots: Array<{ x: number; z: number }> = []
 
@@ -197,7 +197,7 @@ function scatterProps(group: THREE.Group, assets: LoadedAssets): ArenaProp[] {
     return null
   }
 
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < (fast ? 6 : 16); i++) {
     const s = trySpot(34, 41)
     if (!s) continue
     const kind: PropKind = i % 3 === 0 ? 'crate' : 'drum'
@@ -268,7 +268,7 @@ function makeParticles(count: number, color: number, size: number, yMin: number,
   return new THREE.Points(geo, mat)
 }
 
-export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize = 1024): ArenaWorld {
+export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize = 1024, fast = false): ArenaWorld {
   const group = new THREE.Group()
   scene.add(group)
 
@@ -281,7 +281,7 @@ export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize 
 
   const sun = new THREE.DirectionalLight(0xffb066, 3.15)
   sun.position.set(-34, 11, -26)
-  sun.castShadow = true
+  sun.castShadow = !fast
   sun.shadow.mapSize.set(shadowSize, shadowSize)
   sun.shadow.camera.near = 2
   sun.shadow.camera.far = 140
@@ -340,7 +340,7 @@ export function buildArena(scene: THREE.Scene, assets: LoadedAssets, shadowSize 
   group.add(rim)
 
   addBarrierRing(group)
-  const props = scatterProps(group, assets)
+  const props = scatterProps(group, assets, fast)
 
   const dust = makeParticles(180, 0xe2c09a, 0.22, 0.4, 8, 50)
   const embers = makeParticles(70, 0xff8a3a, 0.16, 0.6, 10, 42)

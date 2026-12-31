@@ -31,6 +31,8 @@ interface DebugApi {
   pose: (name: string) => void
   closeup: (on: boolean) => void
   finish: (victory: boolean) => void
+  probe: () => Record<string, unknown>
+  perf: () => Record<string, unknown>
 }
 
 declare global {
@@ -97,7 +99,7 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 0.92
-    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.enabled = !mobilePerf
     this.renderer.shadowMap.type = mobilePerf ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap
 
     this.cam = new ArenaCamera(window.innerWidth / window.innerHeight)
@@ -124,7 +126,7 @@ export class Game {
         if (text) text.textContent = `${label} ${Math.round(ratio * 100)}%`
       })
       this.modelsLoaded = true
-      this.arena = buildArena(this.scene, this.assets, shadowMapSize(this.quality))
+      this.arena = buildArena(this.scene, this.assets, shadowMapSize(this.quality), this.quality === 'fast')
       this.player = new Player(this.assets.player, {
         onSlash: (combo, origin, yaw) => this.onSlash(combo, origin, yaw),
         onShoot: (origin, dir) => this.onShoot(origin, dir),
@@ -135,13 +137,16 @@ export class Game {
         onShockwave: () => this.onShockwave(),
         onChargeStart: () => this.audio.chargeStart(),
         onChargeStop: () => this.audio.chargeStop(),
-      })
+      }, this.quality === 'fast')
       this.scene.add(this.player.root)
+      if (this.quality === 'fast') this.addBlobShadow(this.player.root, 0.72)
+      if (wantsDebugApi()) this.addColliderRing(this.player.root)
       const rim = new THREE.PointLight(0xfff1dc, 1.6, 6)
       rim.position.set(0.2, 2.0, 1.1)
       this.player.root.add(rim)
       this.boss = new Boss('crusher', this.vfx, this.assets.metal)
       this.scene.add(this.boss.root)
+      if (this.quality === 'fast') this.addBlobShadow(this.boss.root, 2.2)
       this.show('title-screen')
       this.hide('loading')
       this.mode = 'title'
@@ -575,6 +580,7 @@ export class Game {
       ? new SwarmBoss(this.vfx, this.quality === 'fast')
       : new Boss(bossId, this.vfx, this.assets?.metal ?? null)
     this.scene.add(this.boss.root)
+    if (this.quality === 'fast') this.addBlobShadow(this.boss.root, this.boss.radius * 0.85)
     this.mode = 'playing'
     this.hide('title-screen')
     this.hide('pause-screen')
@@ -689,6 +695,29 @@ export class Game {
     this.vfx.clearCombat()
   }
 
+  private addColliderRing(parent: THREE.Object3D): void {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.52, 28),
+      new THREE.MeshBasicMaterial({ color: 0x7af0ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }),
+    )
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 0.03
+    ring.name = 'collider-ring'
+    parent.add(ring)
+  }
+
+  private addBlobShadow(parent: THREE.Object3D, radius: number): void {
+    if (parent.getObjectByName('blob-shadow')) return
+    const blob = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 18),
+      new THREE.MeshBasicMaterial({ color: 0x1a100c, transparent: true, opacity: 0.38, depthWrite: false }),
+    )
+    blob.rotation.x = -Math.PI / 2
+    blob.position.y = 0.025
+    blob.name = 'blob-shadow'
+    parent.add(blob)
+  }
+
   private show(id: string): void {
     document.getElementById(id)?.classList.remove('hidden')
   }
@@ -714,6 +743,7 @@ export class Game {
   private setQuality(tier: QualityTier): void {
     this.quality = tier
     this.renderer.setPixelRatio(pixelRatioCap(tier))
+    this.renderer.shadowMap.enabled = tier !== 'fast'
     this.renderer.shadowMap.type = tier === 'fast' ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap
     if (this.arena) {
       this.arena.sun.shadow.mapSize.set(shadowMapSize(tier), shadowMapSize(tier))
@@ -958,6 +988,82 @@ export class Game {
       closeup: (on: boolean) => {
         this.closeup = on
       },
+      probe: () => {
+        const player = this.player
+        if (!player) return {}
+        const box = new THREE.Box3()
+        player.visual.traverse((obj) => {
+          const mesh = obj as THREE.Mesh
+          if (mesh.isMesh && (mesh.name === 'PlayerSkinned' || mesh.name === 'Player')) box.setFromObject(mesh)
+        })
+        if (box.isEmpty()) box.setFromObject(player.visual)
+        const center = box.getCenter(new THREE.Vector3())
+        const skinCenter = new THREE.Vector3()
+        let skinCount = 0
+        let skinMinY = Infinity
+        player.visual.traverse((obj) => {
+          const mesh = obj as THREE.SkinnedMesh
+          if (!mesh.isMesh || (mesh.name !== 'PlayerSkinned' && mesh.name !== 'Player')) return
+          const pos = mesh.geometry.getAttribute('position')
+          const step = Math.max(1, Math.floor(pos.count / 400))
+          const v = new THREE.Vector3()
+          for (let i = 0; i < pos.count; i += step) {
+            if (mesh.isSkinnedMesh) mesh.getVertexPosition(i, v)
+            else v.fromBufferAttribute(pos, i)
+            mesh.localToWorld(v)
+            skinCenter.add(v)
+            skinMinY = Math.min(skinMinY, v.y)
+            skinCount += 1
+          }
+        })
+        if (skinCount) skinCenter.multiplyScalar(1 / skinCount)
+        const foot = new THREE.Vector3()
+        player.visual.getWorldPosition(foot)
+        return {
+          collider: { x: player.position.x, y: player.position.y, z: player.position.z },
+          visualCenter: { x: center.x, y: center.y, z: center.z },
+          skinCenter: { x: skinCenter.x, y: skinCenter.y, z: skinCenter.z },
+          skinLateral: Math.hypot(skinCenter.x - player.position.x, skinCenter.z - player.position.z),
+          skinMinY,
+          visualRoot: { x: foot.x, y: foot.y, z: foot.z },
+          lateral: Math.hypot(center.x - player.position.x, center.z - player.position.z),
+          boxMinY: box.min.y,
+          yaw: player.yaw,
+          camYaw: this.cam.yaw,
+          skinned: (() => {
+            let info: Record<string, unknown> | null = null
+            player.visual.traverse((obj) => {
+              const mesh = obj as THREE.SkinnedMesh
+              if (!mesh.isSkinnedMesh || info) return
+              const hips = mesh.skeleton.bones[0]
+              const v = new THREE.Vector3()
+              mesh.getVertexPosition(0, v)
+              mesh.localToWorld(v)
+              info = {
+                meshPos: mesh.position.toArray(),
+                meshWorld: mesh.getWorldPosition(new THREE.Vector3()).toArray(),
+                bindPos: mesh.bindMatrix.elements.slice(12, 15),
+                hipsWorld: hips.getWorldPosition(new THREE.Vector3()).toArray(),
+                hipsRot: [hips.rotation.x, hips.rotation.y, hips.rotation.z],
+                vertex0: v.toArray(),
+                parent: mesh.parent?.name || mesh.parent?.type,
+              }
+            })
+            return info
+          })(),
+        }
+      },
+      perf: () => ({
+        quality: this.quality,
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        renderMs: this.renderMs,
+        dpr: this.renderer.getPixelRatio(),
+        shadows: this.renderer.shadowMap.enabled,
+        composer: this.composer != null,
+        frameMs: this.frames > 1 ? (this.time / Math.max(1, this.frames)) * 1000 : 0,
+      }),
       finish: (victory: boolean) => {
         if (this.player && !victory) {
           this.player.alive = false
